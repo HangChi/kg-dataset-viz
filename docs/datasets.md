@@ -2,7 +2,7 @@
 
 本文件记录 8 个公开数据集的来源、文件布局、规模与统计口径，对应 `scripts/` 中的离线页面流水线与 `upload_demo/` 的示例。
 
-> `data/` 与 `out/` 已加入 `.gitignore`：原始数据集体积在 1GB 以上，不随仓库分发；`out/` 是可重新生成的中间产物。
+> `data/` 与 `out/` 已加入 `.gitignore`：原始数据集体积在 1GB 以上，不随 git 仓库分发；`out/` 是可重新生成的中间产物。整理好的数据打包在 [Release 附件](https://github.com/HangChi/kg-dataset-viz/releases) 里，解压到 `data/` 即可，见 [§6](#6-预打包下载release)。
 
 ## 1. 总表
 
@@ -107,3 +107,33 @@ data/DBP15K_<LANG>_EN/
 - WN18：Bordes et al., 2014（A Semantic Matching Energy Function for Learning with Multi-relational Data）；WN18RR：Dettmers et al., 2018（Convolutional 2D Knowledge Graph Embeddings）
 - YAGO3-10：Mahdisoltani et al., 2015（YAGO3: A Knowledge Base from Multilingual Wikipedias）
 - DBP15K：Sun et al., 2017 / 2018（BootEA / JAPE 系列）
+
+## 6. 预打包下载（Release）
+
+不想自己准备原始文件？[v0.1.0 Release](https://github.com/HangChi/kg-dataset-viz/releases/tag/v0.1.0) 提供两个与上文磁盘布局一致的压缩包，解压到仓库根目录的 `data/` 下即可直接运行 `scripts/` 的流水线：
+
+| 附件 | 大小 | 解压后 | 内容 | 不含（流水线不需要） |
+|---|---:|---:|---|---|
+| [`kg-dataset-viz-data-lp.zip`](https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-lp.zip) | 约 37MB | 约 139MB | `FB15k-237`、`FB15k`、`WN18RR`、`WN18`、`YAGO3-10` 的 `train/valid/test.txt` + `names.json`（WordNet 含 `defs.json`）+ `FB15k_mid2name.txt` | 上游原始 `VLyb_*` csv、`*.zip`、`wn18rr_check/` |
+| [`kg-dataset-viz-data-ea.zip`](https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-ea.zip) | 约 136MB | 约 611MB | `DBP15K_{ZH,JA,FR}_EN` 的 `src/`（`ent_ids_1`、`rel_ids_1`、`triples_1`、`att_triples_1`、`description1.pkl`、`translated_name.json`）、`tgt/` 对应文件、`pairs/`（`*_links`、`sup_pairs`、`ref_pairs`） | `rel_triples_whole_*`、重复的上游 `*_src.zip` / `*_tgt.zip` / `*_pairs.zip` |
+
+```bash
+# 仓库根目录
+curl -LO https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/SHA256SUMS.txt
+curl -LO https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-lp.zip
+curl -LO https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-ea.zip
+shasum -a 256 -c SHA256SUMS.txt
+unzip -q kg-dataset-viz-data-lp.zip -d data/
+unzip -q kg-dataset-viz-data-ea.zip -d data/
+```
+
+校验值（`SHA256SUMS.txt` 内容）：
+
+```
+aa40a810dae4abc0f9dae129ea2f8d19c5df7bdc5c92d89fae1b1f9f1c1a86e5  kg-dataset-viz-data-ea.zip
+652fdbce511ce7f2d6eba730d5be35e40e9ae07da1269cefbff79f1e945bc6a4  kg-dataset-viz-data-lp.zip
+```
+
+- 两个包根目录各有一份 `README-DATA-LP.txt` / `README-DATA-EA.txt` 说明，不会互相覆盖。
+- `lp` 包是 `scripts/prepare_data.py` 的输出，无需再次整理；`ea` 包文件与流水线读取路径一一对应（`scripts/ea_pipeline.py` 里的 `att_triples_*`、`description*.pkl` 都在）。
+- 上游原始文件（`VLyb_*` csv、DBP15K 原始 zip）请从各数据集发布页获取；各数据集遵循其原始许可，仅供研究使用。

@@ -187,4 +187,4 @@ PORT=9000 python3 upload_demo/server.py  # 换端口
 
 ## 四、重新生成与验证（开发者向）
 
-只改文档不需要任何命令；要重新生成页面或改了模板后同步，请看 [`README.md`](../README.md#快速开始) 与 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
+只改文档不需要任何命令；要重新生成页面或改了模板后同步，请看 [`README.md`](../README.md#快速开始) 与 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。重建页面需要 `data/`：可从 [Release 附件](../README.md#获取数据集release-附件) 解压获得，无需自己找原始数据集。

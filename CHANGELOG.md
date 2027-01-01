@@ -21,8 +21,9 @@
   - 端到端冒烟脚本 `test_demo.js`（Playwright）
 - **流水线脚本**：`scripts/` 下的数据准备、通用链路预测流水线、实体对齐流水线、模板与构建脚本
 - **文档**：`README.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md`、`docs/datasets.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`LICENSE`
+- **数据发布包（Release 附件）**：`kg-dataset-viz-data-lp.zip`（约 37MB，5 个链路预测数据集整理后的文件）与 `kg-dataset-viz-data-ea.zip`（约 136MB，DBP15K 三个语言对流水线所需全部文件），附 `SHA256SUMS.txt`；解压到 `data/` 即可运行 `scripts/` 流水线
 
 ### 说明
 
-- `data/`（原始数据与整理后的数据，1GB+）与 `out/`（流水线中间产物与截图）通过 `.gitignore` 排除，不随仓库分发
+- `data/`（原始数据与整理后的数据，本机约 1.2GB）与 `out/`（流水线中间产物与截图）通过 `.gitignore` 排除，不随 git 仓库分发；`data/` 可从上面的 Release 附件获取
 - d3 v7.9.2 放在 `vendor/d3.min.js`，构建离线页面时内嵌进 HTML

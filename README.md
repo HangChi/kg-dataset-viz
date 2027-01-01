@@ -68,7 +68,7 @@
 │   └── datasets.md              # 数据集来源、字段、统计口径、参考指标
 ├── README.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
 ├── requirements.txt
-├── data/                        # 原始数据与整理后的数据（.gitignore，需自行准备）
+├── data/                        # 原始数据与整理后的数据（.gitignore；可从 Release 附件下载，见下）
 └── out/                         # 流水线中间产物与截图（.gitignore，可重新生成）
 ```
 
@@ -77,6 +77,28 @@
 ### 直接看页面
 
 无需任何环境：双击 `index.html`（或单独双击某个 `*-kg-viz.html` / `ea-dbp15k-*.html`）。
+
+### 获取数据集（Release 附件）
+
+`data/` 本机约 1.2GB，不随 git 仓库分发；整理好、可直接喂给流水线的文件已打包放在 [Releases](https://github.com/HangChi/kg-dataset-viz/releases)：
+
+| 附件 | 大小 | 内容 | 解压后 |
+|---|---:|---|---:|
+| `kg-dataset-viz-data-lp.zip` | 约 37MB | 5 个链路预测数据集的 `train/valid/test.txt` + `names.json`（WordNet 另有 `defs.json`）+ `FB15k_mid2name.txt` | 约 139MB |
+| `kg-dataset-viz-data-ea.zip` | 约 136MB | DBP15K 三个语言对的 `src/`、`tgt/`（含 `att_triples_*`、`description*.pkl`、`translated_name.json`）与 `pairs/` | 约 611MB |
+
+```bash
+# 在仓库根目录执行，两个包都会解压到 data/ 下
+curl -LO https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-lp.zip
+curl -LO https://github.com/HangChi/kg-dataset-viz/releases/download/v0.1.0/kg-dataset-viz-data-ea.zip
+unzip -q kg-dataset-viz-data-lp.zip -d data/
+unzip -q kg-dataset-viz-data-ea.zip -d data/
+```
+
+- 只重建一类页面就只装一个包：链路预测页面用 `lp` 包，实体对齐页面用 `ea` 包。
+- 校验：在同一目录下载 `SHA256SUMS.txt` 后执行 `shasum -a 256 -c SHA256SUMS.txt`（macOS / Linux 通用；Windows 用 `certutil -hashfile <文件> SHA256` 对照）。
+- `lp` 包已是 `scripts/prepare_data.py` 处理后的结果，不需要再跑 `prepare_data.py`；`ea` 包包含 `ea_pipeline.py` 读取的全部文件（属性三元组与描述 pkl 都在），只去掉了流水线未使用的 `rel_triples_whole_*` 与重复的上游 zip。
+- 想从上游原始文件重新整理（演示 `prepare_data.py`）请自行获取 `VLyb_*` 等原始文件，来源见 [`docs/datasets.md`](docs/datasets.md)。
 
 ### 重新生成离线页面
 
@@ -99,7 +121,7 @@ python3 scripts/build_ea.py                 # -> ea-dbp15k-{zh,ja,fr}-en.html
 python3 scripts/build_index.py              # -> index.html
 ```
 
-`data/` 的目录约定见 [`docs/datasets.md`](docs/datasets.md#2-磁盘布局data)；没有 `data/` 时脚本无法运行，但仓库里已提交的离线 HTML 可直接使用。
+`data/` 的目录约定见 [`docs/datasets.md`](docs/datasets.md#2-磁盘布局data)；没有 `data/` 时脚本无法运行（可从上面的 Release 附件解压获得），但仓库里已提交的离线 HTML 可直接使用。
 
 ### 上传自己的数据集
 
