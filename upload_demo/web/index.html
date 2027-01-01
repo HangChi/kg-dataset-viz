@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上传数据集 · 知识图谱可视化 Demo</title>
+<style>
+:root{
+  --bg:#f3f1ec; --card:#fffdf8; --ink:#1c1b19; --muted:#6f6a61; --faint:#928b7e;
+  --line:#e5dfd2; --line-2:#d5cebf; --accent:#b45309; --accent-2:#1d4ed8; --ea:#0f766e;
+  --mono:"SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+*{box-sizing:border-box}
+body{margin:0; background:var(--bg); color:var(--ink);
+  font:14.5px/1.65 -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility}
+.wrap{max-width:1100px; margin:0 auto; padding:0 28px 72px}
+.hero{padding:56px 0 10px}
+.eyebrow{font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:var(--accent); font-weight:600; display:flex; align-items:center; gap:10px}
+.eyebrow::before{content:""; width:22px; height:1px; background:var(--accent); display:inline-block}
+h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; margin:14px 0 12px; font-weight:700}
+.lead{max-width:840px; color:#4d4840; font-size:15px; margin:0}
+.lead b{color:var(--ink); font-weight:600}
+.chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:18px}
+.chip{font-size:12px; color:#4d4840; background:#ece8de; border:1px solid #e0dacb; border-radius:99px; padding:3px 11px; white-space:nowrap}
+
+.sec{margin-top:40px}
+.sec-head{display:flex; align-items:baseline; gap:12px; border-bottom:1px solid var(--line-2); padding-bottom:11px; margin-bottom:16px}
+.sec-no{font:600 12px/1 var(--mono); color:var(--accent); letter-spacing:.06em}
+.sec-head h2{margin:0; font-size:20px; letter-spacing:-.01em; font-weight:650}
+.sec-sub{color:var(--faint); font-size:11px; letter-spacing:.16em; text-transform:uppercase; margin-left:auto}
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px}
+.hidden{display:none !important}
+
+/* drop */
+.drop{border:1.5px dashed #cfc6b4; border-radius:12px; padding:34px 20px 28px; text-align:center; background:#fbf8f1; transition:border-color .15s, background .15s}
+.drop.over{border-color:var(--accent); background:#fbf1e4}
+.drop-ico{width:38px; height:38px; line-height:36px; margin:0 auto 10px; border-radius:50%; border:1px solid #d9cfbc; color:var(--accent); font-size:22px; background:#fffdf8}
+.drop-t{font-size:15px; font-weight:600}
+.drop-s{color:var(--faint); font-size:12px; margin:4px 0 12px}
+.drop-btns{display:flex; gap:10px; justify-content:center; flex-wrap:wrap}
+
+.btn{font:13px inherit; padding:7px 14px; border-radius:9px; border:1px solid var(--line-2); background:#fff; color:#3a362f; cursor:pointer; transition:background .15s, border-color .15s}
+.btn:hover{background:#f6f2e8; border-color:#c8bfae}
+.btn.primary{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
+.btn.primary:hover{background:#33302b}
+.btn.primary:disabled{opacity:.55; cursor:default}
+.btn.sm{font-size:12.5px; padding:5px 11px}
+.lnk{border:none; background:none; color:var(--accent-2); cursor:pointer; font:12.5px inherit; padding:2px 4px; text-decoration:underline; text-underline-offset:2px}
+
+.examples{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:14px; font-size:12.5px; color:var(--muted)}
+.sel-files{display:flex; flex-wrap:wrap; gap:6px; margin-top:14px}
+.sf{display:inline-flex; align-items:center; gap:6px; font-size:12px; background:#f1ece1; border:1px solid #e4dccb; border-radius:7px; padding:2px 6px 2px 9px; max-width:340px}
+.sf span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:11.5px}
+.sf button{border:none; background:none; color:var(--faint); cursor:pointer; font-size:14px; line-height:1; padding:0 2px}
+.sf button:hover{color:var(--ink)}
+.msg{margin-top:12px; font-size:12.5px; color:var(--muted); line-height:1.6; padding:8px 11px; border-radius:9px; background:#f3efe4; border:1px solid #e7e0d0}
+.msg:empty{display:none}
+.msg.warn{background:#fdf3e3; border-color:#f0d9b5; color:#8a5a13}
+.msg.err{background:#fceceb; border-color:#f1c9c5; color:#9b2c22}
+.msg.ok{background:#edf6f1; border-color:#cfe5d8; color:#1f5f3e}
+
+.hintbox{margin-top:14px; font-size:12.5px; color:var(--muted)}
+.hintbox summary{cursor:pointer; color:var(--muted); padding:4px 0}
+.hintbox table{border-collapse:collapse; margin-top:8px; width:100%; background:#fbf9f4; border:1px solid var(--line); border-radius:8px; overflow:hidden}
+.hintbox td, .hintbox th{padding:6px 10px; border-bottom:1px solid #eee8dc; text-align:left; vertical-align:top; font-size:12.5px}
+.hintbox th{color:var(--muted); font-weight:600; background:#f6f2e8}
+.hintbox tr:last-child td{border-bottom:none}
+.hintbox code{font-family:var(--mono); font-size:11.5px; background:#efeade; border-radius:4px; padding:0 4px}
+
+/* step2 */
+.rowline{display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px}
+.rowline .lbl{font-size:12.5px; color:var(--muted); min-width:56px}
+.seg{display:inline-flex; border:1px solid var(--line-2); border-radius:9px; overflow:hidden; background:#fff}
+.seg button{border:none; background:none; padding:6px 13px; font:12.5px inherit; color:#4d4840; cursor:pointer}
+.seg button + button{border-left:1px solid var(--line-2)}
+.seg button.on{background:#1c1b19; color:#f6f2e9}
+.note{font-size:12px; color:var(--faint)}
+.ftable{width:100%; border-collapse:collapse; margin-top:10px; font-size:13px}
+.ftable th{font-weight:600; color:var(--muted); text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-size:12px}
+.ftable td{padding:8px 8px; border-bottom:1px solid #f0ece2; vertical-align:middle}
+.ftable tr:last-child td{border-bottom:none}
+.ftable .fname{font-family:var(--mono); font-size:12px; max-width:360px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ftable .n{font-family:var(--mono); font-size:12px; color:var(--muted); text-align:right; white-space:nowrap}
+.ftable .meta{font-size:12px; color:var(--muted); white-space:nowrap}
+.ftable select{font:12.5px inherit; padding:5px 8px; border:1px solid var(--line-2); border-radius:8px; background:#fff; color:var(--ink); max-width:260px}
+.ftable tr.prev td{background:#fbf9f4; padding:0; border-bottom:1px solid #f0ece2}
+.ftable pre{margin:0; padding:10px 12px; font:11.5px/1.65 var(--mono); color:#4d4840; overflow:auto; white-space:pre; max-height:200px}
+.actions{display:flex; align-items:center; gap:12px; margin-top:16px; flex-wrap:wrap}
+.empty{color:var(--faint); font-size:13px; padding:26px 0; text-align:center}
+
+@media (max-width: 720px){
+  .wrap{padding:0 16px 56px}
+  .ftable .meta{display:none}
+  .ftable th:nth-child(3), .ftable td:nth-child(3){display:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">Upload Demo · 本地上传</div>
+  <h1>上传你自己的知识图谱数据集</h1>
+  <p class="lead">支持两类数据集：<b>链路预测</b>（一张图 + 三元组）与<b>实体对齐</b>（两张图 + 对齐对）。文件只会发送到<b>本机运行的分析服务</b>（127.0.0.1），不会上传到外网；识别出任务类型和每个文件的角色后先给你确认，再开始分析。</p>
+  <div class="chips">
+    <span class="chip">txt / tsv / csv / json / zip</span>
+    <span class="chip">自动判定：链路预测 / 实体对齐</span>
+    <span class="chip">统计 · 质量检查 · 社区 · 子图 · 结构投影</span>
+    <span class="chip">不训练嵌入模型</span>
+  </div>
+</header>
+
+<!-- 01 上传 -->
+<section class="sec" id="step1">
+  <div class="sec-head"><span class="sec-no">01</span><h2>选择文件</h2><span class="sec-sub">Upload</span></div>
+  <div class="card">
+    <div class="drop" id="drop">
+      <div class="drop-ico">＋</div>
+      <div class="drop-t">把文件或文件夹拖到这里</div>
+      <div class="drop-s">每个文件不超过 60MB，单次最多 60 个文件</div>
+      <div class="drop-btns">
+        <button class="btn primary" id="pick-files">选择文件</button>
+        <button class="btn" id="pick-dir">选择文件夹</button>
+        <button class="btn" id="pick-zip">选择 zip</button>
+      </div>
+      <input type="file" id="f-files" multiple hidden accept=".txt,.tsv,.csv,.json,.zip">
+      <input type="file" id="f-dir" webkitdirectory hidden multiple>
+      <input type="file" id="f-zip" accept=".zip" hidden>
+    </div>
+    <div id="sel-files" class="sel-files"></div>
+    <div class="examples">
+      <span>没有现成数据？试试示例：</span>
+      <button class="btn sm" data-ex="fb15k237">FB15k-237（链路预测）</button>
+      <button class="btn sm" data-ex="dbp15k_zh">DBP15K ZH-EN（实体对齐）</button>
+    </div>
+    <div id="msg" class="msg"></div>
+  </div>
+  <details class="hintbox">
+    <summary>支持哪些格式？怎么判定任务？</summary>
+    <table>
+      <tr><th>数据集类型</th><th>通常包含的文件</th><th>判定</th></tr>
+      <tr><td>链路预测</td><td><code>train.txt</code> <code>valid.txt</code> <code>test.txt</code>（每行 <code>h&nbsp;&nbsp;r&nbsp;&nbsp;t</code>，tab / 逗号 / 空白分隔）；或单个 <code>triples.txt / .csv</code>（无划分，全部记为 Train）</td><td>看到三元组文件、且没有第二张图或对齐对</td></tr>
+      <tr><td>实体对齐</td><td>DBP15K 风格：<code>ent_ids_1/2</code> <code>rel_ids_1/2</code> <code>triples_1/2</code> <code>train_links</code> <code>valid_links</code> <code>test_links</code> <code>translated_name.json</code>；<br>或简化风格：<code>kg1.txt</code> <code>kg2.txt</code> <code>pairs.txt</code>（每行 <code>id1&nbsp;&nbsp;id2</code>）</td><td>看到两张图（<code>triples_1</code> / <code>triples_2</code>，或 <code>kg1</code> / <code>kg2</code>），或出现 links / pairs / ent_ids 等文件</td></tr>
+      <tr><td>名称（可选）</td><td><code>names.json</code>（<code>{id: 名称}</code>）或两列文本（<code>id&nbsp;&nbsp;名称</code>）</td><td>用来显示实体名、计算名称相似度；没有就用原始 ID</td></tr>
+      <tr><td>其他</td><td>带表头的 CSV：首行是 <code>head,relation,tail</code> 之类会自动识别并跳过，也支持列顺序不同（按表头映射）；zip 会自动解压</td><td>—</td></tr>
+    </table>
+    <p style="margin:8px 0 0">识别不完全准确时，可在下面的「角色」下拉里手动改成正确的角色；三元组一律按 <code>h</code>、<code>r</code>、<code>t</code> 三列（表头可判序）。</p>
+  </details>
+</section>
+
+<!-- 02 确认 -->
+<section class="sec hidden" id="step2">
+  <div class="sec-head"><span class="sec-no">02</span><h2>确认解析结果</h2><span class="sec-sub">Inspect &amp; Run</span></div>
+  <div class="card">
+    <div class="rowline">
+      <span class="lbl">任务类型</span>
+      <div class="seg" id="task-seg">
+        <button data-t="auto" class="on">自动</button>
+        <button data-t="lp">链路预测</button>
+        <button data-t="ea">实体对齐</button>
+      </div>
+      <span class="note" id="task-note"></span>
+    </div>
+    <div id="problems" class="msg warn"></div>
+    <table class="ftable" id="ftable"></table>
+    <div class="actions">
+      <button class="btn primary" id="run">开始分析 →</button>
+      <span class="note" id="run-note"></span>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<script>
+(function(){
+"use strict";
+const $ = id => document.getElementById(id);
+const ROLE_LABELS = {
+  lp_train: "链路预测 · train 三元组",
+  lp_valid: "链路预测 · valid 三元组",
+  lp_test: "链路预测 · test 三元组",
+  lp_triples: "链路预测 · 全部三元组（无划分）",
+  ea_left: "实体对齐 · 左图三元组",
+  ea_right: "实体对齐 · 右图三元组",
+  ea_pairs: "实体对齐 · 对齐对（未划分）",
+  ea_links_train: "实体对齐 · 对齐对 train",
+  ea_links_valid: "实体对齐 · 对齐对 valid",
+  ea_links_test: "实体对齐 · 对齐对 test",
+  ea_ent_left: "实体对齐 · 左图实体名映射",
+  ea_ent_right: "实体对齐 · 右图实体名映射",
+  ea_rel_left: "实体对齐 · 左图关系名映射",
+  ea_rel_right: "实体对齐 · 右图关系名映射",
+  ea_trans_left: "实体对齐 · 左图译名",
+  names: "实体名称映射",
+  ignore: "忽略此文件"
+};
+const ROLES_LP = ["lp_train", "lp_valid", "lp_test", "lp_triples", "names", "ignore"];
+const ROLES_EA = ["ea_left", "ea_right", "ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test",
+  "ea_ent_left", "ea_ent_right", "ea_rel_left", "ea_rel_right", "ea_trans_left", "names", "ignore"];
+
+let FILES = [];          // {name, size, text? | b64?, zip?}
+let INSPECT = null;
+let TASK = "auto";       // auto | lp | ea
+let ACTIVE_TASK = "lp";  // 当前用于渲染角色选项的任务
+let ROLE_SEL = {};       // 文件名 -> 角色
+
+function msg(text, cls){
+  const box = $("msg");
+  box.className = "msg" + (cls ? " " + cls : "");
+  box.textContent = text || "";
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function b64(buf){
+  const bytes = new Uint8Array(buf);
+  let out = "", step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step){
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(out);
+}
+
+function payloadFiles(){
+  return FILES.map(f => f.b64 ? {name: f.name, b64: f.b64} : {name: f.name, text: f.text});
+}
+
+async function post(url, body){
+  const res = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  let j;
+  try { j = await res.json(); } catch (e){ throw new Error("服务返回异常（HTTP " + res.status + "）"); }
+  if (!res.ok || j.error) throw new Error(j.error || ("HTTP " + res.status));
+  return j;
+}
+
+/* ---------------- 文件读取 ---------------- */
+const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|pdf|ipynb|py|sh|md|log|pkl|npy|npz)$/i;
+const MAX_FILE = 60 * 1024 * 1024, MAX_FILES = 60;
+
+async function addFiles(list){
+  const arr = Array.from(list || []);
+  if (!arr.length) return;
+  msg("正在读取文件…");
+  let skipped = [];
+  for (const f of arr){
+    if (FILES.length >= MAX_FILES){ skipped.push(f.name + "（超过 60 个）"); continue; }
+    const path = f.webkitRelativePath || f.name;
+    if (IMG_RE.test(f.name)) continue;
+    if (f.size > MAX_FILE){ skipped.push(f.name + "（超过 60MB）"); continue; }
+    if (FILES.some(x => x.name === path)) continue;
+    try {
+      if (/\.zip$/i.test(f.name)){
+        FILES.push({name: path, size: f.size, b64: b64(await f.arrayBuffer()), zip: true});
+      } else {
+        FILES.push({name: path, size: f.size, text: await f.text()});
+      }
+    } catch (e){ skipped.push(f.name + "（读取失败）"); }
+  }
+  renderFiles();
+  if (skipped.length){ msg("已跳过：" + skipped.join("、"), "warn"); }
+  else msg("");
+  if (FILES.length) await inspect();
+}
+
+function renderFiles(){
+  const box = $("sel-files");
+  box.innerHTML = FILES.map((f, i) =>
+    `<span class="sf" title="${esc(f.name)}"><span>${esc(f.name.split("/").pop())}</span><button data-rm="${i}" title="移除">×</button></span>`).join("");
+  box.querySelectorAll("button[data-rm]").forEach(b => b.onclick = () => {
+    FILES.splice(+b.dataset.rm, 1);
+    renderFiles();
+    if (FILES.length) inspect(); else resetInspect();
+  });
+}
+
+function resetInspect(){
+  INSPECT = null;
+  $("step2").classList.add("hidden");
+  $("ftable").innerHTML = "";
+}
+
+/* ---------------- 嗅探 ---------------- */
+async function inspect(){
+  msg("正在识别文件格式与任务类型…");
+  try {
+    const r = await post("/api/inspect", {files: payloadFiles()});
+    INSPECT = r;
+    ACTIVE_TASK = r.task || "lp";
+    if (TASK === "auto") ACTIVE_TASK = r.task || "lp";
+    ROLE_SEL = {};
+    for (const f of r.files){
+      ROLE_SEL[f.name] = TASK === "auto" ? f.role : (TASK === "ea" ? f.role_ea : f.role_lp);
+    }
+    if (TASK === "auto") TASK = "auto";
+    renderStep2();
+    if (r.notes && r.notes.length) msg(r.notes.join(" "), "ok");
+    else msg("");
+    setTimeout(() => $("step2").scrollIntoView({behavior: "smooth", block: "start"}), 60);
+  } catch (e){
+    resetInspect();
+    msg("识别失败：" + e.message, "err");
+  }
+}
+
+function guessName(){
+  const z = FILES.find(f => f.zip);
+  if (z) return z.name.split("/").pop().replace(/\.zip$/i, "");
+  if (FILES.length === 1) return FILES[0].name.split("/").pop().replace(/\.[^.]+$/, "");
+  const withPath = FILES.filter(f => f.name.includes("/"));
+  if (withPath.length){
+    const first = withPath[0].name.split("/")[0];
+    if (withPath.every(f => f.name.split("/")[0] === first)) return first;
+  }
+  return "上传的数据集";
+}
+
+function renderStep2(){
+  const box = $("step2");
+  if (!INSPECT){ box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const problems = INSPECT.problems || [];
+  $("problems").textContent = problems.join(" ");
+  $("task-note").textContent = TASK === "auto"
+    ? "自动判定：" + (INSPECT.task === "ea" ? "实体对齐" : INSPECT.task === "lp" ? "链路预测" : "未识别")
+    : "已手动指定：" + (TASK === "ea" ? "实体对齐" : "链路预测");
+
+  const opts = TASK === "auto"
+    ? (INSPECT.task === "ea" ? ROLES_EA : ROLES_LP)
+    : (TASK === "ea" ? ROLES_EA : ROLES_LP);
+
+  const rows = INSPECT.files.map((f, i) => {
+    const cur = ROLE_SEL[f.name] || "ignore";
+    const sel = opts.map(r => `<option value="${r}"${r === cur ? " selected" : ""}>${esc(ROLE_LABELS[r] || r)}</option>`).join("");
+    return `<tr>
+      <td class="fname" title="${esc(f.name)}">${esc(f.name)}</td>
+      <td class="n">${(f.lines || 0).toLocaleString()}</td>
+      <td class="meta">${esc(f.sep)} · ${f.cols} 列${f.header ? " · 含表头" : ""}</td>
+      <td><select data-file="${esc(f.name)}">${sel}</select></td>
+      <td><button class="lnk" data-prev="${i}">预览</button></td>
+    </tr>
+    <tr class="prev hidden" id="prev-${i}"><td colspan="5"><pre>${esc((f.preview || []).join("\n"))}</pre></td></tr>`;
+  }).join("");
+  $("ftable").innerHTML = `<thead><tr><th>文件</th><th style="text-align:right">行数</th><th>分隔符 · 列</th><th>角色（可修改）</th><th></th></tr></thead><tbody>${rows}</tbody>`;
+  $("ftable").querySelectorAll("select[data-file]").forEach(s => {
+    s.onchange = () => { ROLE_SEL[s.dataset.file] = s.value; };
+  });
+  $("ftable").querySelectorAll("button[data-prev]").forEach(b => {
+    b.onclick = () => {
+      const tr = $("prev-" + b.dataset.prev);
+      if (tr) tr.classList.toggle("hidden");
+    };
+  });
+  const hasTriple = Object.values(ROLE_SEL).some(r => r.startsWith("lp_") || r === "ea_left" || r === "ea_right");
+  $("run").disabled = !hasTriple;
+  $("run-note").textContent = hasTriple ? "" : "至少需要一个三元组文件（角色里带「三元组」的那几项）。";
+}
+
+/* ---------------- 交互 ---------------- */
+$("pick-files").onclick = () => $("f-files").click();
+$("pick-dir").onclick = () => $("f-dir").click();
+$("pick-zip").onclick = () => $("f-zip").click();
+$("f-files").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+$("f-dir").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+$("f-zip").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+
+const drop = $("drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => {
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  if (dt.files && dt.files.length) addFiles(dt.files);
+});
+
+$("task-seg").querySelectorAll("button").forEach(b => {
+  b.onclick = () => {
+    $("task-seg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    TASK = b.dataset.t;
+    if (!INSPECT) return;
+    // 切换任务时把角色重置为该任务的默认猜测
+    const key = TASK === "auto" ? (INSPECT.task || "lp") : TASK;
+    for (const f of INSPECT.files){
+      ROLE_SEL[f.name] = TASK === "auto" ? f.role : (TASK === "ea" ? f.role_ea : f.role_lp);
+    }
+    renderStep2();
+  };
+});
+
+$("run").onclick = async () => {
+  if (!INSPECT) return;
+  const btn = $("run");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "分析中…（统计 / 社区 / 子图）";
+  $("run-note").textContent = "数据量较大时需要几秒到十几秒，请不要关闭页面。";
+  try {
+    const r = await post("/api/analyze", {
+      files: payloadFiles(),
+      mapping: ROLE_SEL,
+      task: TASK === "auto" ? null : TASK,
+      dataset_name: guessName()
+    });
+    location.href = (r.task === "lp" ? "/lp.html" : "/ea.html") + "?id=" + encodeURIComponent(r.id);
+  } catch (e){
+    btn.disabled = false;
+    btn.textContent = old;
+    $("run-note").textContent = "";
+    msg("分析失败：" + e.message, "err");
+  }
+};
+
+document.querySelectorAll("button[data-ex]").forEach(b => {
+  b.onclick = async () => {
+    const label = b.textContent;
+    document.querySelectorAll("button[data-ex]").forEach(x => x.disabled = true);
+    b.textContent = "正在分析示例…";
+    msg("正在分析内置示例 " + label + "（首次需要 2–4 秒）…");
+    try {
+      const r = await post("/api/example", {name: b.dataset.ex});
+      location.href = (r.task === "lp" ? "/lp.html" : "/ea.html") + "?id=" + encodeURIComponent(r.id);
+    } catch (e){
+      msg("示例分析失败：" + e.message, "err");
+      document.querySelectorAll("button[data-ex]").forEach(x => x.disabled = false);
+      b.textContent = label;
+    }
+  };
+});
+})();
+</script>
+</body>
+</html>

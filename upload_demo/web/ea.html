@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上传数据集 · 实体对齐数据集可视化</title>
+<style>
+:root{
+  --bg:#f3f1ec; --card:#fffdf8; --ink:#1c1b19; --muted:#6f6a61; --faint:#928b7e;
+  --line:#e5dfd2; --line-2:#d5cebf; --accent:#b45309; --accent-2:#1d4ed8;
+  --s1:#3b6f9c; --s2:#c98a3c; --s3:#4f8a5f; --ea:#0f766e;
+  --mono:"SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0; background:var(--bg); color:var(--ink); font:14.5px/1.65 -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility}
+.wrap{max-width:1220px; margin:0 auto; padding:0 28px 72px}
+.num, .mono{font-family:var(--mono); font-variant-numeric:tabular-nums}
+
+.hero{padding:56px 0 24px}
+.eyebrow{font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:var(--accent); font-weight:600; display:flex; align-items:center; gap:10px}
+.eyebrow::before{content:""; width:22px; height:1px; background:var(--accent); display:inline-block}
+h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; margin:14px 0 12px; font-weight:700}
+.lead{max-width:820px; color:#4d4840; font-size:15px; margin:0}
+.chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:20px}
+.chip{font-size:12px; color:#4d4840; background:#ece8de; border:1px solid #e0dacb; border-radius:99px; padding:3px 11px; white-space:nowrap}
+.chip b{font-weight:600; color:var(--ink)}
+
+.sec{margin-top:50px}
+.sec-head{display:flex; align-items:baseline; gap:12px; border-bottom:1px solid var(--line-2); padding-bottom:11px; margin-bottom:18px}
+.sec-no{font:600 12px/1 var(--mono); color:var(--accent); letter-spacing:.06em}
+.sec-head h2{margin:0; font-size:21px; letter-spacing:-.01em; font-weight:650}
+.sec-sub{color:var(--faint); font-size:11px; letter-spacing:.16em; text-transform:uppercase; margin-left:auto}
+.sec-desc{color:#5b564d; max-width:900px; margin:-4px 0 18px; font-size:14px}
+
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; box-shadow:0 1px 0 rgba(60,45,20,.03)}
+.card-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px}
+.card-head .t{font-size:13px; font-weight:600; letter-spacing:.01em}
+.card-head .s{font-size:11.5px; color:var(--faint)}
+.cap{font-size:12px; color:var(--muted); margin-top:8px; line-height:1.55}
+.cap b{color:var(--ink)}
+
+.stats{display:grid; grid-template-columns:repeat(4, 1fr); gap:14px}
+.stat .k{font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px}
+.stat .k em{font-style:normal; color:var(--faint); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase}
+.stat .v{font-size:34px; font-weight:650; letter-spacing:-.025em; line-height:1.2; margin:6px 0 4px; font-variant-numeric:tabular-nums}
+.stat .c{font-size:12px; color:var(--muted)}
+
+.splitbar{display:flex; gap:3px; height:16px; margin:6px 0 12px}
+.splitbar .seg{height:100%; border-radius:3px; min-width:3px}
+.split-legend{display:flex; flex-wrap:wrap; gap:22px}
+.sl{display:flex; align-items:center; gap:7px; font-size:12.5px}
+.sl i{width:9px; height:9px; border-radius:2px; display:inline-block}
+.sl b{font-weight:600}
+.sl span{font-family:var(--mono); font-variant-numeric:tabular-nums}
+.sl em{font-style:normal; color:var(--faint); font-size:11.5px}
+
+.grid-2{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px}
+.chart{width:100%; height:auto; display:block; overflow:visible}
+.chart text{font-family:inherit; fill:var(--muted)}
+.chart .lbl{font-size:11.5px; fill:#3a362f; font-weight:500}
+.chart .val{font:10.5px var(--mono); fill:#6f6a61}
+.chart .tick{font:10px var(--mono); fill:#8d8679}
+.chart .annot{font-size:11px; fill:#1d4ed8; font-weight:500; paint-order:stroke; stroke:#fffdf8; stroke-width:3px; stroke-linejoin:round}
+.chart .axis-t{font-size:10.5px; fill:var(--faint); letter-spacing:.02em}
+
+.cmp{width:100%; border-collapse:collapse; font-size:13px}
+.cmp th{font-weight:600; color:var(--muted); text-align:left; padding:6px 8px; border-bottom:1px solid var(--line)}
+.cmp th:nth-child(2),.cmp th:nth-child(3),.cmp td:nth-child(2),.cmp td:nth-child(3){text-align:right}
+.cmp td{padding:7px 8px; border-bottom:1px solid #f0ece2}
+.cmp tr:last-child td{border-bottom:none}
+.cmp td:first-child{color:var(--muted)}
+.cmp b{font-family:var(--mono); font-weight:600; font-variant-numeric:tabular-nums}
+.dotA{display:inline-block; width:8px; height:8px; border-radius:50%; background:#1d4ed8; margin-right:6px; vertical-align:1px}
+.dotB{display:inline-block; width:8px; height:8px; border-radius:50%; background:#c2410c; margin-right:6px; vertical-align:1px}
+
+.exlist{list-style:none; padding:0; margin:2px 0 0; display:flex; flex-direction:column; gap:0}
+.exlist li{display:grid; grid-template-columns:1fr auto 1fr auto; gap:8px; align-items:baseline; padding:7px 0; border-bottom:1px dashed #eee8dc; font-size:12.5px}
+.exlist li:last-child{border-bottom:none}
+.exlist .a{text-align:right; color:#1e3a8a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.exlist .b{color:#9a3412; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.exlist .m{color:var(--faint); font-family:var(--mono); font-size:11px}
+.exlist .j{font-family:var(--mono); font-size:11px; color:var(--muted); min-width:44px; text-align:right}
+
+/* graph */
+.graph-card{padding:0; overflow:hidden}
+.graph-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:14px 18px; border-bottom:1px solid var(--line)}
+.search-wrap{position:relative; display:flex; align-items:center}
+.search-wrap input{width:260px; padding:7px 11px; border:1px solid var(--line-2); border-radius:9px; background:#fff; font:13px inherit; color:var(--ink); outline:none; transition:border-color .15s, box-shadow .15s}
+.search-wrap input:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
+.search-wrap input::placeholder{color:#a39c8f}
+.hit{font-size:11.5px; color:var(--muted); margin-left:9px; min-width:44px}
+.chk{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:#4d4840; cursor:pointer; user-select:none}
+.chk input{accent-color:var(--accent); margin:0}
+.btn{margin-left:auto; font:12.5px inherit; padding:6px 13px; border-radius:9px; border:1px solid var(--line-2); background:#fff; color:#3a362f; cursor:pointer; transition:background .15s, border-color .15s}
+.btn:hover{background:#f6f2e8; border-color:#c8bfae}
+.graph-body{display:flex; align-items:stretch}
+.graph-stage{position:relative; flex:1 1 auto; min-width:0; background:radial-gradient(circle at 1px 1px, #e9e3d6 1px, transparent 0) 0 0/22px 22px, #fbf9f4}
+#kg{width:100%; height:auto; display:block; touch-action:none; user-select:none}
+.side-tag{position:absolute; top:10px; font-size:11px; letter-spacing:.08em; color:#8d8679; background:rgba(251,249,244,.86); padding:2px 8px; border-radius:6px; pointer-events:none}
+.hint{position:absolute; left:14px; bottom:12px; font-size:11.5px; color:#8d8679; background:rgba(251,249,244,.86); padding:3px 8px; border-radius:6px; pointer-events:none}
+.node circle{stroke:#fffdf8; stroke-width:1.6px; transition:opacity .18s}
+.node.aligned circle{stroke:var(--ea); stroke-width:2.4px}
+.node.dim{opacity:.12}
+.node text{pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:3px; stroke-linejoin:round; fill:#2b2823; font-size:10.5px; font-weight:500}
+.node text.seed{font-size:12.5px; font-weight:700; fill:#111}
+.link{stroke:#c3bbab; stroke-width:1.15px; stroke-opacity:.55; transition:opacity .18s, stroke .18s}
+.link.dim{stroke-opacity:.07}
+.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.7px}
+.elabel{font-size:8.6px; fill:#8a7a5c; pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:2.5px; stroke-linejoin:round}
+.alink{fill:none; stroke:#0f766e; stroke-width:1.3px; stroke-opacity:.5; stroke-dasharray:5 4; transition:opacity .18s, stroke-width .15s}
+.alink.main{stroke-width:2.3px; stroke-opacity:.9; stroke-dasharray:none}
+.alink.dim{stroke-opacity:.08}
+.alink.hl{stroke-opacity:1; stroke-width:2.4px}
+.ring{fill:none; stroke:#1c1b19; stroke-width:1.6px; pointer-events:none}
+.midline{stroke:#d5cebf; stroke-width:1px; stroke-dasharray:3 6}
+
+.detail{flex:0 0 292px; border-left:1px solid var(--line); padding:16px 18px; background:var(--card); display:flex; flex-direction:column; min-height:560px}
+.d-empty{font-size:12.5px; color:var(--muted); line-height:1.6}
+.d-empty .k{font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--faint); margin-bottom:6px}
+.d-empty b{color:var(--ink); font-weight:600}
+.d-side{display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); letter-spacing:.04em}
+.d-side i{width:9px; height:9px; border-radius:50%; display:inline-block}
+.d-name{font-size:19px; font-weight:650; letter-spacing:-.01em; line-height:1.25; margin:6px 0 4px}
+.d-alt{font-size:12px; color:var(--faint); margin-top:-2px}
+.d-meta{font-size:12px; color:var(--muted); font-family:var(--mono); font-variant-numeric:tabular-nums}
+.d-cap{font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); margin:15px 0 6px}
+.d-desc{font-size:12.3px; color:#55504a; line-height:1.6; margin:10px 0 0; max-height:96px; overflow:auto}
+.d-pair{border:1px dashed #b9d6cf; background:#f2faf8; border-radius:9px; padding:8px 10px; margin-top:10px; cursor:pointer; font-size:12.5px}
+.d-pair:hover{background:#e8f6f2}
+.d-pair .k{font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ea); font-weight:600}
+.d-pair .v{color:#134e4a; font-weight:600; margin-top:2px}
+.d-attrs{display:flex; flex-direction:column; gap:4px; max-height:150px; overflow:auto; font-size:12px}
+.d-attrs div{display:grid; grid-template-columns:86px 1fr; gap:8px}
+.d-attrs .pk{color:var(--faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.d-attrs .pv{color:#3a362f; overflow-wrap:anywhere}
+.d-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; overflow:auto; max-height:230px}
+.d-list li{display:flex; align-items:baseline; gap:7px; padding:4px 6px; margin:0 -6px; border-radius:6px; cursor:pointer; font-size:12.5px}
+.d-list li:hover{background:#f3eee3}
+.d-list .dir{font-family:var(--mono); color:#a39c8f; flex:0 0 12px}
+.d-list .rel{flex:0 0 auto; font-size:11px; color:#8a5a2b; background:#f6ead9; border-radius:4px; padding:0 6px; line-height:1.65}
+.d-list .who{color:#2b2823; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.d-top{list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:4px}
+.d-top li{display:flex; justify-content:space-between; gap:8px; font-size:12.5px; cursor:pointer; padding:3px 6px; margin:0 -6px; border-radius:6px}
+.d-top li:hover{background:#f3eee3}
+.d-top li span:last-child{font-family:var(--mono); color:var(--muted); font-size:11.5px}
+
+.graph-foot{padding:11px 18px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center}
+.legend{display:flex; flex-wrap:wrap; gap:6px 14px}
+.lg{display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#4d4840}
+.lg i{width:9px; height:9px; border-radius:50%; display:inline-block}
+.lg i.ringdot{background:#fff; border:2px solid var(--ea); width:11px; height:11px}
+.lg i.dash{width:20px; height:0; border-top:2px dashed var(--ea); border-radius:0}
+.lg i.solid{width:20px; height:0; border-top:2.4px solid var(--ea); border-radius:0}
+.lg em{font-style:normal; color:var(--faint); font-family:var(--mono); font-size:11px}
+.legend-note{font-size:11.5px; color:var(--faint); margin-left:auto}
+
+.tip{position:fixed; pointer-events:none; opacity:0; background:#1c1b19; color:#f6f2e9; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.5; z-index:99; max-width:320px; box-shadow:0 8px 22px rgba(20,15,5,.22); transition:opacity .1s}
+.tip b{font-weight:600}
+.tip small{display:block; color:#b9b2a3; font-size:11px}
+
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line-2); color:var(--faint); font-size:12px; line-height:1.8}
+footer b{color:var(--muted); font-weight:500}
+
+@media (max-width: 980px){
+  .stats{grid-template-columns:1fr 1fr}
+  .grid-2{grid-template-columns:1fr}
+  .graph-body{flex-direction:column}
+  .detail{flex:none; border-left:none; border-top:1px solid var(--line); min-height:0}
+  .d-list{max-height:200px}
+}
+@media (max-width: 560px){
+  .wrap{padding:0 16px 56px}
+  .stats{grid-template-columns:1fr}
+  .search-wrap input{width:180px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">Entity Alignment · Upload Explorer</div>
+  <h1 id="doc-h1">—</h1>
+  <p class="lead" id="doc-lead"></p>
+  <div class="chips" id="doc-chips"></div>
+</header>
+
+<!-- 01 总览 -->
+<section class="sec" id="sec-overview">
+  <div class="sec-head"><span class="sec-no">01</span><h2>数据集总览 · 两个图谱 + 对齐对</h2><span class="sec-sub">Overview</span></div>
+  <div class="stats">
+    <div class="card stat"><div class="k">左图实体 <em>Source</em></div><div class="v" id="st-e1">—</div><div class="c" id="st-e1c">—</div></div>
+    <div class="card stat"><div class="k">右图实体 <em>Target</em></div><div class="v" id="st-e2">—</div><div class="c" id="st-e2c">—</div></div>
+    <div class="card stat"><div class="k">对齐实体对 <em>Aligned pairs</em></div><div class="v" id="st-pairs">—</div><div class="c" id="st-pairsc">—</div></div>
+    <div class="card stat"><div class="k">关系三元组 <em>Rel. triples</em></div><div class="v" id="st-tri">—</div><div class="c" id="st-tric">—</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><span class="t">两侧图谱对照</span><span class="s">实体对齐需要同时看两张图</span></div>
+      <table class="cmp" id="cmp-table"></table>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="t">对齐对的划分 Train / Valid / Test</span><span class="s">按对齐对划分，不是按三元组</span></div>
+      <div class="splitbar" id="split-bar"></div>
+      <div class="split-legend" id="split-legend"></div>
+      <div class="cap" id="pair-cap"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 02 结构画像 -->
+<section class="sec" id="sec-structure">
+  <div class="sec-head"><span class="sec-no">02</span><h2>结构与对齐特征</h2><span class="sec-sub">Profiles</span></div>
+  <p class="sec-desc">实体对齐任务的建模前必问：<b>两张图各自长什么样</b>、<b>关系分布是否同构</b>、<b>对齐对本身有什么可被利用的信号</b>（尤其是名字），以及<b>对齐实体是不是两边的枢纽</b>。</p>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><span class="t"><i class="dotA"></i>左图 · 关系频次 Top 8</span><span class="s" id="rel-left-s"></span></div>
+      <div id="chart-rel-left"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="t"><i class="dotB"></i>右图 · 关系频次 Top 8</span><span class="s" id="rel-right-s"></span></div>
+      <div id="chart-rel-right"></div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><span class="t">度分布对比 · 双对数 CCDF</span><span class="s">P(deg ≥ k)</span></div>
+      <div id="chart-deg"></div>
+      <div class="cap" id="deg-cap"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="t">对齐对的名称相似度</span><span class="s">Jaccard · 左图名 vs 右图名</span></div>
+      <div id="chart-sim"></div>
+      <div class="cap" id="sim-cap"></div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head"><span class="t">对齐实体在两图中的度数</span><span class="s">对数坐标 · 700 组抽样</span></div>
+      <div id="chart-dscatter"></div>
+      <div class="cap">横轴是左图度数、纵轴是右图度数（都是关系三元组的无向度，最小记 1）。点越靠右上，说明这对对齐实体在两侧都是高连接枢纽；若大量点贴近对角线，则两侧度数高度一致。悬停可看具体对齐对。</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="t">对齐对样例</span><span class="s" id="ex-sub">按度数挑选的对齐对</span></div>
+      <ul class="exlist" id="ex-list"></ul>
+      <div class="cap">左列为源语言名，右列为英文名，最右是转写名与英文名的词元 Jaccard 分数——越接近 1 说明只靠字面就能匹配，越接近 0 则必须依赖结构或属性信息。</div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 双图对齐视图 -->
+<section class="sec" id="sec-graph">
+  <div class="sec-head"><span class="sec-no">03</span><h2 id="graph-title">交互式双图对齐视图</h2><span class="sec-sub">Dual Graph</span></div>
+  <p class="sec-desc" id="graph-desc">—</p>
+
+  <div class="card graph-card">
+    <div class="graph-toolbar">
+      <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索两侧实体名…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
+      <label class="chk"><input type="checkbox" id="g-show-rel"> 关系标签</label>
+      <button class="btn" id="g-reset">重置视图</button>
+    </div>
+    <div class="graph-body">
+      <div class="graph-stage">
+        <svg id="kg" viewBox="0 0 1220 680" preserveAspectRatio="xMidYMid meet" role="img" aria-label="双图对齐视图"></svg>
+        <div class="side-tag" style="left:14px" id="side-tag-a">左图</div>
+        <div class="side-tag" style="left:calc(50% + 14px)" id="side-tag-b">右图</div>
+        <div class="hint">拖拽节点 · 滚轮缩放 · 点击查看属性 / 对齐伙伴 / 邻居</div>
+      </div>
+      <aside class="detail" id="g-detail"></aside>
+    </div>
+    <div class="graph-foot">
+      <div class="legend" id="g-legend"></div>
+      <span class="legend-note">绿色虚线 = 对齐链接（粗线为种子对）</span>
+    </div>
+  </div>
+</section>
+
+<footer id="doc-foot"></footer>
+
+</div>
+<div class="tip" id="tip"></div>
+
+<script src="/d3.min.js"></script>
+<script>
+(async function(){
+"use strict";
+const __id = new URLSearchParams(location.search).get('id');
+if (!__id){ document.querySelector('.wrap').innerHTML = '<p style="padding:60px 0">缺少结果 id，<a href="/">返回上传页</a></p>'; return; }
+let __res;
+try {
+  const __r = await fetch('/api/result/' + encodeURIComponent(__id));
+  if (!__r.ok) throw new Error('HTTP ' + __r.status);
+  __res = await __r.json();
+} catch (e) {
+  document.querySelector('.wrap').innerHTML = '<p style="padding:60px 0">读取结果失败：' + e.message + ' · <a href="/">返回上传页</a></p>';
+  return;
+}
+{
+  const m0 = __res.base ? __res.base.meta : __res.meta;
+  if (m0.title) document.title = m0.title;
+  document.getElementById('doc-h1').textContent = m0.title || '';
+  document.getElementById('doc-lead').innerHTML = m0.lead || '';
+  document.getElementById('doc-chips').innerHTML = (m0.chips || []).map(c => '<span class="chip">' + c + '</span>').join('') + '<a class="chip" href="/" style="text-decoration:none;border-style:dashed">← 上传另一个数据集</a>';
+}
+const B = __res.base;
+const fmt = d3.format(",");
+const el = id => document.getElementById(id);
+const tip = d3.select('#tip');
+function showTip(html, e){ tip.html(html).style('opacity', 1); moveTip(e); }
+function moveTip(e){
+  const pad = 14, w = tip.node().offsetWidth, h = tip.node().offsetHeight;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + w > window.innerWidth - 8) x = e.clientX - w - pad;
+  if (y + h > window.innerHeight - 8) y = e.clientY - h - pad;
+  tip.style('left', x + 'px').style('top', y + 'px');
+}
+function hideTip(){ tip.style('opacity', 0); }
+
+/* ================= 01 overview ================= */
+(function(){
+  const m = B.meta;
+  el('st-e1').textContent = fmt(m.entities[0]);
+  el('st-e1c').textContent = `${m.left} · 关系 ${fmt(m.relations[0])} 种`;
+  el('st-e2').textContent = fmt(m.entities[1]);
+  el('st-e2c').textContent = `${m.right} · 关系 ${fmt(m.relations[1])} 种`;
+  el('st-pairs').textContent = fmt(m.align_total);
+  el('st-pairsc').textContent = `train ${fmt(m.pair_splits.train)} · valid ${fmt(m.pair_splits.valid)} · test ${fmt(m.pair_splits.test)}`;
+  const totTri = m.rel_triples[0] + m.rel_triples[1];
+  el('st-tri').textContent = fmt(totTri);
+  el('st-tric').textContent = `左 ${fmt(m.rel_triples[0])} · 右 ${fmt(m.rel_triples[1])}` + ((m.attr_triples[0] + m.attr_triples[1]) ? `（另有属性三元组 ${fmt(m.attr_triples[0] + m.attr_triples[1])}）` : '');
+
+  el('cmp-table').innerHTML = `
+    <thead><tr><th>指标</th><th><i class="dotA"></i>${m.left}</th><th><i class="dotB"></i>${m.right}</th></tr></thead>
+    <tbody>
+      <tr><td>实体数</td><td><b>${fmt(m.entities[0])}</b></td><td><b>${fmt(m.entities[1])}</b></td></tr>
+      <tr><td>关系三元组</td><td><b>${fmt(m.rel_triples[0])}</b></td><td><b>${fmt(m.rel_triples[1])}</b></td></tr>
+      <tr><td>属性三元组（字面量）</td><td><b>${fmt(m.attr_triples[0])}</b></td><td><b>${fmt(m.attr_triples[1])}</b></td></tr>
+      <tr><td>关系种类</td><td><b>${fmt(m.relations[0])}</b></td><td><b>${fmt(m.relations[1])}</b></td></tr>
+      <tr><td>平均度 / 中位度</td><td><b>${m.avg_degree[0]} / ${m.median_degree[0]}</b></td><td><b>${m.avg_degree[1]} / ${m.median_degree[1]}</b></td></tr>
+      <tr><td>最大度</td><td><b>${fmt(m.max_degree[0])}</b></td><td><b>${fmt(m.max_degree[1])}</b></td></tr>
+    </tbody>`;
+
+  const ps = m.pair_splits, tot = m.align_total;
+  const cols = {train:'var(--s1)', valid:'var(--s2)', test:'var(--s3)'};
+  el('split-bar').innerHTML = ['train','valid','test'].map(k =>
+    `<div class="seg" style="flex:${ps[k]};background:${cols[k]}" title="${k} ${fmt(ps[k])}"></div>`).join('');
+  el('split-legend').innerHTML = ['train','valid','test'].map(k =>
+    `<div class="sl"><i style="background:${cols[k]}"></i><b>${k[0].toUpperCase()+k.slice(1)}</b><span>${fmt(ps[k])}</span><em>${(100*ps[k]/tot).toFixed(0)}%</em></div>`).join('');
+  el('pair-cap').innerHTML = m.pair_cap || '';
+})();
+
+/* ================= 02 charts ================= */
+(function(){
+  // ---- 关系频次：左右各一张 ----
+  function relBar(id, data, colorA, colorB){
+    const W = 560, H = 312, m = {t:6, r:56, l:124, b:8};
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const x = d3.scaleLinear().domain([0, d3.max(data, d => d.n)]).range([0, iw]).nice();
+    const y = d3.scaleBand().domain(d3.range(data.length)).range([0, ih]).padding(0.36);
+    const col = i => d3.interpolateLab(colorA, colorB)(data.length === 1 ? 0 : i / (data.length - 1));
+    const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
+    const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
+    x.ticks(4).forEach(v => g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#eee9de'));
+    const rows = g.selectAll('g').data(data).join('g').attr('transform', (d, i) => `translate(0,${y(i)})`);
+    rows.append('rect').attr('x', 0).attr('y', 0).attr('height', y.bandwidth()).attr('rx', 3)
+      .attr('fill', (d, i) => col(i)).attr('width', 0)
+      .transition().duration(600).delay((d, i) => i * 28).attr('width', d => x(d.n));
+    rows.append('text').attr('class', 'lbl').attr('x', -10).attr('y', y.bandwidth() / 2).attr('dy', '.35em').attr('text-anchor', 'end')
+      .text(d => d.gloss.length > 15 ? d.gloss.slice(0, 14) + '…' : d.gloss);
+    rows.append('text').attr('class', 'val').attr('x', d => x(d.n) + 7).attr('y', y.bandwidth() / 2).attr('dy', '.35em').text(d => fmt(d.n));
+    rows.append('title').text(d => `${d.rel}${d.gloss !== d.rel ? '（' + d.gloss + '）' : ''}\n${fmt(d.n)} 条`);
+    g.append('line').attr('x1', 0).attr('x2', 0).attr('y1', 0).attr('y2', ih).attr('stroke', '#cfc8b8');
+    el(id).appendChild(svg.node());
+  }
+  relBar('chart-rel-left', B.top_rels.left, '#1e3a8a', '#bfdbfe');
+  relBar('chart-rel-right', B.top_rels.right, '#9a3412', '#fed7aa');
+  el('rel-left-s').textContent = `全部 ${fmt(B.meta.relations[0])} 种关系`;
+  el('rel-right-s').textContent = `全部 ${fmt(B.meta.relations[1])} 种关系`;
+  el('deg-cap').innerHTML = B.meta.deg_cap || '';
+
+  // ---- 度分布 CCDF 双线 ----
+  (function(){
+    const A = B.degree.left, Bb = B.degree.right;
+    const W = 560, H = 344, m = {t:32, r:26, l:52, b:46};
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const maxk = Math.max(d3.max(A, d => d.k), d3.max(Bb, d => d.k));
+    const minp = Math.min(d3.min(A, d => d.p), d3.min(Bb, d => d.p));
+    const x = d3.scaleLog().domain([1, maxk]).range([0, iw]);
+    const y = d3.scaleLog().domain([minp * 0.65, 1]).range([ih, 0]);
+    const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
+    const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
+    [1, .1, .01, .001].filter(v => v >= minp * 0.65).forEach(v => {
+      g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v === 1 ? '1' : String(v).replace('0.', '.'));
+    });
+    [1, 10, 100, 1000, 10000].filter(v => v <= maxk).forEach(v => {
+      g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#f4f0e7');
+      g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 18).attr('text-anchor', 'middle').text(fmt(v));
+    });
+    g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 36).attr('text-anchor', 'end').text('无向度 k · 对数刻度');
+    g.append('text').attr('class', 'axis-t').attr('x', 0).attr('y', -6).text('P(deg ≥ k)');
+    const line = d3.line().x(d => x(d.k)).y(d => y(d.p));
+    g.append('path').datum(A).attr('fill', 'none').attr('stroke', '#1d4ed8').attr('stroke-width', 1.9).attr('stroke-linejoin', 'round').attr('d', line);
+    g.append('path').datum(Bb).attr('fill', 'none').attr('stroke', '#c2410c').attr('stroke-width', 1.9).attr('stroke-linejoin', 'round').attr('d', line);
+    // legend（放到顶部留白区）
+    const lg = svg.append('g').attr('transform', `translate(${m.l}, 14)`);
+    [['左图 ' + B.meta.left, '#1d4ed8', 0], ['右图 ' + B.meta.right, '#c2410c', 1]].forEach(([nm, col, i]) => {
+      lg.append('line').attr('x1', i * 170).attr('x2', i * 170 + 16).attr('y1', 0).attr('y2', 0).attr('stroke', col).attr('stroke-width', 2);
+      lg.append('text').attr('class', 'tick').attr('x', i * 170 + 21).attr('y', 3.5).text(nm);
+    });
+    el('chart-deg').appendChild(svg.node());
+  })();
+
+  // ---- 名称相似度直方图 ----
+  (function(){
+    if (!B.name_sim.available){
+      el('chart-sim').innerHTML = '<div style="padding:56px 12px;text-align:center;color:var(--muted);font-size:13px;line-height:1.8">没有可比较的实体名称<br><span style="font-size:12px;color:var(--faint)">' + (B.name_sim.note || '') + '</span></div>';
+      el('sim-cap').innerHTML = '';
+      return;
+    }
+    const hist = B.name_sim.hist, st = B.name_sim.stats;
+    const W = 560, H = 330, m = {t:18, r:20, l:44, b:46};
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const x = d3.scaleBand().domain(d3.range(10)).range([0, iw]).padding(0.16);
+    const y = d3.scaleLinear().domain([0, d3.max(hist) * 1.38]).range([ih, 0]).nice();
+    const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
+    const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
+    y.ticks(4).forEach(v => {
+      g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(fmt(v));
+    });
+    g.selectAll('rect').data(hist).join('rect')
+      .attr('x', (d, i) => x(i)).attr('y', d => y(d)).attr('width', x.bandwidth()).attr('height', d => ih - y(d)).attr('rx', 2.5)
+      .attr('fill', (d, i) => i === 9 ? '#0f766e' : (i >= 5 ? '#5ea89f' : '#c9d8d5'))
+      .append('title').text((d, i) => `Jaccard ∈ [${(i / 10).toFixed(1)}, ${((i + 1) / 10).toFixed(1)}] · ${fmt(d)} 对（${(100 * d / st.n).toFixed(1)}%）`);
+    g.selectAll('.xt').data(d3.range(10)).join('text').attr('class', 'tick')
+      .attr('x', i => x(i) + x.bandwidth() / 2).attr('y', ih + 17).attr('text-anchor', 'middle')
+      .text((d, i) => i === 0 ? '0' : (i === 9 ? '1' : (i / 10).toFixed(1)));
+    g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 36).attr('text-anchor', 'end').text('Jaccard(左图名, 右图名)');
+    // 关键数字
+    const kb = svg.append('g').attr('transform', `translate(${m.l + 4},${m.t + 4})`);
+    kb.append('text').attr('class', 'annot').attr('x', 0).attr('y', 0).text(`完全相同 ${st.exact}%`);
+    kb.append('text').attr('class', 'annot').attr('x', 0).attr('y', 16).text(`Jaccard ≥ 0.5：${st.ge50}%`);
+    kb.append('text').attr('class', 'annot').attr('x', 0).attr('y', 32).text(`中位数 ${st.median}`);
+    el('chart-sim').appendChild(svg.node());
+  })();
+  el('sim-cap').innerHTML = B.name_sim.cap || '';
+  el('ex-sub').textContent = B.meta.ex_sub || '按度数挑选的对齐对';
+
+  // ---- 对齐对度数散点 ----
+  (function(){
+    const pts = B.deg_scatter.map(p => ({x: Math.max(1, p.x), y: Math.max(1, p.y), a: p.a, b: p.b}));
+    const W = 560, H = 330, m = {t:14, r:22, l:52, b:44};
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const mx = Math.max(d3.max(pts, d => d.x), d3.max(pts, d => d.y));
+    const x = d3.scaleLog().domain([1, mx * 1.15]).range([0, iw]);
+    const y = d3.scaleLog().domain([1, mx * 1.15]).range([ih, 0]);
+    const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
+    const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
+    [1, 10, 100, 1000].filter(v => v <= mx).forEach(v => {
+      g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#f1ece2');
+      g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#f1ece2');
+      g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 17).attr('text-anchor', 'middle').text(fmt(v));
+      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(fmt(v));
+    });
+    g.append('line').attr('x1', x(1)).attr('y1', y(1)).attr('x2', x(mx * 1.15)).attr('y2', y(mx * 1.15)).attr('stroke', '#b9b2a3').attr('stroke-dasharray', '3 4');
+    g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 35).attr('text-anchor', 'end').text('左图度数 →');
+    g.append('text').attr('class', 'axis-t').attr('x', 0).attr('y', -4).text('↑ 右图度数');
+    g.append('text').attr('class', 'tick').attr('x', x(mx * 0.9)).attr('y', y(mx * 0.62)).attr('text-anchor', 'end').text('y = x');
+    g.selectAll('circle').data(pts).join('circle')
+      .attr('cx', d => x(d.x)).attr('cy', d => y(d.y)).attr('r', 2.6)
+      .attr('fill', '#0f766e').attr('fill-opacity', 0.5).attr('stroke', '#fbf9f4').attr('stroke-width', 0.5)
+      .on('mouseenter', (ev, d) => showTip(`<b>${d.a}</b> ↔ <b>${d.b}</b><small>左图度 ${fmt(d.x)} · 右图度 ${fmt(d.y)}</small>`, ev))
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', hideTip);
+    el('chart-dscatter').appendChild(svg.node());
+  })();
+
+  // ---- 样例对齐对 ----
+  el('ex-list').innerHTML = B.examples.map(r =>
+    `<li><span class="a" title="${r.a}">${r.a}</span><span class="m">↔</span><span class="b" title="${r.b}">${r.b}</span><span class="j">${B.name_sim.available ? 'J ' + r.j.toFixed(2) : '—'}</span></li>`).join('');
+})();
+
+/* ================= 03 dual graph ================= */
+(function(){
+  const G = B.graph;
+  const W = 1220, H = 680, MID = W / 2;
+  const CA = '#1d4ed8', CB = '#c2410c';
+  const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i, x: (d.s === 'A' ? 300 : 920) + (Math.random() - .5) * 80, y: H / 2 + (Math.random() - .5) * 120}));
+  const links = G.links.map(l => ({r: l.r, full: l.full, source: nodes[l.s], target: nodes[l.t]}));
+  const aligns = G.align.map(a => ({a: nodes[a.a], b: nodes[a.b], main: a.main, split: a.split}));
+  el('graph-desc').innerHTML = G.desc;
+
+  const svg = d3.select('#kg');
+  const root = svg.append('g');
+  const zoom = d3.zoom().scaleExtent([0.5, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+  svg.call(zoom).on('dblclick.zoom', null);
+
+  const rad = d => d.r || (4.5 + Math.sqrt(d.d) * 1.4);
+  const coreLabel = d => d.lbl && (nodes.length > 32 || d.r >= 13 || d.d >= 5);
+  const dist = l => 74;
+  const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
+  function estW(s){ let w = 0; for (const ch of s) w += CJK_RE.test(ch) ? 10.5 : 6.0; return w; }
+  function labText(d){
+    if (d.r >= 13) return d.n;
+    if (estW(d.n) <= 112) return d.n;
+    let out = '';
+    for (const ch of d.n){ if (estW(out + ch) > 102) break; out += ch; }
+    return out + '…';
+  }
+
+  function bounds(pad){
+    let ns;
+    function f(){
+      for (const d of ns){
+        const r = rad(d) + pad;
+        if (d.s === 'A'){
+          if (d.x < r) d.x += (r - d.x) * 0.5;
+          else if (d.x > MID - 26) d.x += (MID - 26 - d.x) * 0.5;
+        } else {
+          if (d.x < MID + 26) d.x += (MID + 26 - d.x) * 0.5;
+          else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
+        }
+        if (d.y < r) d.y += (r - d.y) * 0.5;
+        else if (d.y > H - r) d.y += (H - r - d.y) * 0.5;
+      }
+    }
+    f.initialize = n => { ns = n; };
+    return f;
+  }
+
+  const sparse = nodes.length <= 32;
+  const sim = d3.forceSimulation(nodes)
+    .force('link', d3.forceLink(links).distance(sparse ? 96 : 80).strength(sparse ? 0.3 : 0.4))
+    .force('charge', d3.forceManyBody().strength(d => (sparse ? -520 : -330) - d.d * (sparse ? 70 : 44)).distanceMax(900))
+    .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 14, coreLabel(d) ? Math.min(66, estW(labText(d)) / 2 + 8) : 16)).strength(1))
+    .force('x', d3.forceX(d => d.s === 'A' ? 300 : 920).strength(sparse ? 0.055 : 0.085))
+    .force('y', d3.forceY(H / 2).strength(sparse ? 0.11 : 0.075))
+    .force('bounds', bounds(sparse ? 60 : 48));
+
+  // 中线
+  root.append('line').attr('class', 'midline').attr('x1', MID).attr('x2', MID).attr('y1', 18).attr('y2', H - 18);
+
+  // 对齐链接（曲线）
+  const alignSel = root.append('g').selectAll('path').data(aligns).join('path')
+    .attr('class', d => 'alink' + (d.main ? ' main' : ''));
+
+  const linkSel = root.append('g').selectAll('line').data(links).join('line').attr('class', 'link');
+  const edgeLabels = root.append('g').selectAll('text').data(links).join('text').attr('class', 'elabel').style('display', 'none').text(d => d.r);
+
+  const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
+    .attr('class', d => 'node' + (d.al !== undefined ? ' aligned' : ''))
+    .style('cursor', 'pointer')
+    .call(d3.drag()
+      .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
+      .on('drag', (ev, d) => {
+        d.fx = ev.x; d.fy = ev.y;
+        if (d.s === 'A' && d.fx > MID - 26) d.fx = MID - 26;
+        if (d.s === 'B' && d.fx < MID + 26) d.fx = MID + 26;
+      })
+      .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+  nodeSel.append('circle')
+    .attr('r', rad)
+    .attr('fill', d => d.s === 'A' ? CA : CB);
+
+  const labSel = nodeSel.append('text')
+    .attr('text-anchor', 'middle')
+    .attr('class', d => d.lbl && d.d >= 6 ? 'seed' : '')
+    .attr('dy', d => rad(d) + 12)
+    .text(d => (d.r >= 13 || d.n.length <= 11) ? d.n : d.n.slice(0, 10) + '…');
+
+  const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
+
+  let hovered = null, selected = null, showRel = false;
+
+  sim.on('tick', ticked);
+  function ticked(){
+    linkSel.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+    edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+    alignSel.attr('d', d => {
+      const x1 = d.a.x, y1 = d.a.y, x2 = d.b.x, y2 = d.b.y;
+      const dx = (x2 - x1) * 0.5;
+      return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+    });
+    nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
+    const f = hovered || selected;
+    if (f) ring.attr('cx', f.x).attr('cy', f.y);
+  }
+
+  function neighOf(d){
+    const nb = new Set([d.i]);
+    links.forEach(l => { if (l.source.i === d.i) nb.add(l.target.i); if (l.target.i === d.i) nb.add(l.source.i); });
+    if (d.al !== undefined) nb.add(d.al);
+    return nb;
+  }
+
+  function refresh(){
+    const f = hovered || selected;
+    const nb = f ? neighOf(f) : null;
+    labSel.style('display', d => {
+      if (f && nb.has(d.i)) return null;
+      if (coreLabel(d)) return null;
+      return 'none';
+    });
+    if (!f){
+      nodeSel.classed('dim', false);
+      linkSel.classed('dim', false).classed('hl', false);
+      alignSel.classed('dim', false).classed('hl', false);
+      ring.style('display', 'none');
+      return;
+    }
+    nodeSel.classed('dim', d => !nb.has(d.i));
+    linkSel.classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
+           .classed('hl', l => l.source.i === f.i || l.target.i === f.i);
+    alignSel.classed('dim', a => a.a.i !== f.i && a.b.i !== f.i && a.a.i !== f.al && a.b.i !== f.al)
+            .classed('hl', a => a.a.i === f.i || a.b.i === f.i || (f.al !== undefined && (a.a.i === f.al || a.b.i === f.al)));
+    ring.style('display', null).attr('r', rad(f) + 5).attr('cx', f.x).attr('cy', f.y);
+  }
+
+  function nodeTip(d){
+    const partner = d.al !== undefined ? nodes[d.al] : null;
+    return `<b>${d.n}</b><small>${d.s === 'A' ? '左图' : '右图'} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` +
+      (partner ? `<small>对齐伙伴：${partner.n}</small>` : `<small>该节点未落在当前子图的对齐集合内</small>`);
+  }
+
+  nodeSel
+    .on('mouseenter', (ev, d) => { hovered = d; refresh(); showTip(nodeTip(d), ev); })
+    .on('mousemove', ev => moveTip(ev))
+    .on('mouseleave', () => { hovered = null; refresh(); hideTip(); })
+    .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
+
+  svg.on('click', () => select(null));
+
+  function select(d){
+    selected = d || null;
+    refresh();
+    renderDetail(selected);
+  }
+
+  function hrefify(d){ return d; }
+
+  function renderDetail(d){
+    const box = el('g-detail');
+    if (!d){
+      const top = nodes.slice().sort((a, b) => b.g - a.g).slice(0, 7);
+      box.innerHTML = `
+        <div class="d-empty">
+          <div class="k">Detail</div>
+          点击任意节点，这里会显示：它在全图里的度数、属性三元组、<b>对齐伙伴</b>，以及按关系列出的邻居（可点击跳转）。<br><br>
+          当前视图：左图 <b>${nodes.filter(n => n.s === 'A').length}</b> 个实体、右图 <b>${nodes.filter(n => n.s === 'B').length}</b> 个实体、<b>${aligns.length}</b> 条对齐链接。
+        </div>
+        <div class="d-cap">度数最高的实体（两侧）</div>
+        <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${t.n}</span><span>${fmt(t.g)}</span></li>`).join('')}</ul>`;
+      box.querySelectorAll('.d-top li').forEach(li => li.onclick = () => { const t = nodes[+li.dataset.i]; select(t); focusNode(t, true); });
+      return;
+    }
+    const nb = links.filter(l => l.source.i === d.i || l.target.i === d.i)
+      .map(l => l.source.i === d.i ? {dir: '→', rel: l.r, o: l.target} : {dir: '←', rel: l.r, o: l.source});
+    const partner = d.al !== undefined ? nodes[d.al] : null;
+    const sideName = d.s === 'A' ? B.meta.left : B.meta.right;
+    const attrs = (d.attrs || []).map(([k, v]) => `<div><span class="pk" title="${k}">${k}</span><span class="pv">${v}</span></div>`).join('');
+    box.innerHTML = `
+      <div class="d-side"><i style="background:${d.s === 'A' ? CA : CB}"></i>${d.s === 'A' ? '左图' : '右图'} · ${sideName}</div>
+      <div class="d-name">${d.n}</div>
+      ${d.alt ? `<div class="d-alt">转写名：${d.alt}</div>` : ''}
+      <div class="d-meta">全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</div>
+      ${partner ? `<div class="d-pair" data-i="${partner.i}"><div class="k">对齐伙伴 · Aligned</div><div class="v">${partner.n}（${partner.s === 'A' ? '左图' : '右图'}）</div></div>`
+                : `<div class="d-pair" style="cursor:default;border-color:#e2ddd2;background:#faf8f2"><div class="k" style="color:var(--faint)">对齐伙伴</div><div class="v" style="color:var(--muted);font-weight:500">不在当前子图的已标注对齐对中</div></div>`}
+      ${d.desc ? `<div class="d-desc">${d.desc}</div>` : ''}
+      <div class="d-cap">属性（${(d.attrs || []).length}）</div>
+      <div class="d-attrs">${attrs || '<span style="color:var(--faint);font-size:12px">无属性三元组</span>'}</div>
+      <div class="d-cap">关系邻居（${nb.length}）</div>
+      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${x.rel}</span><span class="who">${x.o.n}</span></li>`).join('')}</ul>`;
+    const p = box.querySelector('.d-pair[data-i]');
+    if (p) p.onclick = () => { const t = nodes[+p.dataset.i]; select(t); focusNode(t, true); };
+    box.querySelectorAll('.d-list li').forEach(li => li.onclick = () => {
+      const t = nodes[+li.dataset.i]; select(t); focusNode(t, true);
+    });
+  }
+
+  function focusNode(d, pan){
+    if (pan){
+      const k = 1.25;
+      svg.transition().duration(650).call(zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * k, H / 2 - d.y * k).scale(k));
+    } else {
+      const t = d3.zoomTransform(svg.node());
+      svg.transition().duration(550).call(zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * t.k, H / 2 - d.y * t.k).scale(t.k));
+    }
+  }
+
+  el('g-show-rel').addEventListener('change', ev => {
+    showRel = ev.target.checked;
+    edgeLabels.style('display', showRel ? null : 'none');
+  });
+  el('g-reset').addEventListener('click', () => {
+    svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
+    select(null);
+  });
+
+  const search = el('g-search'), hit = el('g-hit');
+  function matches(q){
+    q = q.trim().toLowerCase();
+    if (!q) return [];
+    return nodes.filter(d => d.n.toLowerCase().includes(q) || (d.alt || '').toLowerCase().includes(q))
+      .sort((a, b) => (b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q)) || b.g - a.g);
+  }
+  search.addEventListener('input', () => {
+    const ms = matches(search.value);
+    hit.textContent = search.value.trim() ? (ms.length ? `${ms.length} 个匹配` : '无匹配') : '';
+    if (ms.length){ select(ms[0]); const t = ms[0]; ring.style('display', null).attr('r', rad(t) + 5).attr('cx', t.x).attr('cy', t.y); }
+  });
+  search.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter'){ const ms = matches(search.value); if (ms.length) focusNode(ms[0], true); }
+  });
+
+  // 图例
+  const nA = nodes.filter(n => n.s === 'A').length, nB = nodes.filter(n => n.s === 'B').length;
+  const nAl = nodes.filter(n => n.al !== undefined).length;
+  el('g-legend').innerHTML = `
+    <span class="lg"><i style="background:${CA}"></i>左图实体<em>${nA}</em></span>
+    <span class="lg"><i style="background:${CB}"></i>右图实体<em>${nB}</em></span>
+    <span class="lg"><i class="ringdot"></i>已对齐实体<em>${nAl}</em></span>
+    <span class="lg"><i class="dash"></i>对齐链接<em>${aligns.length}</em></span>
+    <span class="lg"><i class="solid"></i>种子对</span>`;
+  el('side-tag-a').textContent = '左图 · ' + B.meta.left;
+  el('side-tag-b').textContent = '右图 · ' + B.meta.right;
+
+  renderDetail(null);
+  setTimeout(refresh, 50);
+  window.__ea = {nodes, align: aligns};
+})();
+})();
+</script>
+</body>
+</html>
