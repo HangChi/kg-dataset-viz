@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# WorkBuddy 会话记忆（工具私有，不随仓库分发）
+.workbuddy/
+
+# 原始数据集：体积大（1GB+），需要自行准备，见 docs/datasets.md
+data/
+
+# 流水线中间产物与截图（可由 scripts/ 重新生成）
+out/
