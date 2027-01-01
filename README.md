@@ -4,6 +4,17 @@
 
 直接打开 [`index.html`](index.html) 即可浏览全部页面：顶部先对比「链路预测 vs 实体对齐」两类任务的差别，再分别进入 5 + 3 个数据集。所有离线页面都内嵌了 d3 v7.9.2 与数据，双击即开、无外部请求。
 
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [docs/USAGE.md](docs/USAGE.md) | **使用说明**：离线页面怎么读、交互图怎么操作、上传 demo 的完整步骤、支持的文件格式、常见问题排查 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与实现：数据流、模块职责、`base.json` 数据模型、算法与阈值、模板派生机制 |
+| [docs/datasets.md](docs/datasets.md) | 8 个数据集的来源、磁盘布局、规模、统计口径与参考指标 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南：环境、修改流程、验证清单、如何新增数据集、提交规范 |
+| [CHANGELOG.md](CHANGELOG.md) | 变更记录 |
+| [LICENSE](LICENSE) | MIT（代码与文档）；第三方数据集与 d3 遵循各自许可 |
+
 ## 数据集一览
 
 | 任务 | 数据集 | 实体 / 关系 | 三元组（train / valid / test） | 页面 |
@@ -51,7 +62,11 @@
 │   ├── web/                     # index.html（上传向导）+ lp.html / ea.html（结果页）
 │   └── test_demo.js             # 端到端冒烟脚本
 ├── vendor/d3.min.js             # d3 v7.9.2（构建时内嵌进离线页面）
-├── docs/datasets.md             # 数据集来源、字段、统计口径、参考指标
+├── docs/
+│   ├── USAGE.md                 # 使用说明（页面操作、上传 demo、FAQ）
+│   ├── ARCHITECTURE.md          # 架构、数据模型、算法口径与阈值
+│   └── datasets.md              # 数据集来源、字段、统计口径、参考指标
+├── README.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
 ├── requirements.txt
 ├── data/                        # 原始数据与整理后的数据（.gitignore，需自行准备）
 └── out/                         # 流水线中间产物与截图（.gitignore，可重新生成）
@@ -123,3 +138,8 @@ NODE_PATH=<含 playwright 的 node_modules> node scripts/shot.js fb15k237-kg-viz
 - 离线页面的统计（度数 / 频次 / 质量检查）基于**全量三元组**，关系基数基于**训练集**；TransE 为 NumPy 从零实现的简化版，指标仅用于验证训练流程，**不代表 SOTA**。
 - 子图是为可读性筛选的 2 跳邻域（按关系抽取、避开巨型枢纽、成对正反边合并），不是全图的随机采样。
 - 数据源：FB15k / WN18 / YAGO3-10 的文本版取自 HuggingFace `VLyb/*`，WN18RR 与 FB15k-237 取自 dgl 数据镜像，DBP15K 为 Sun et al. 发布的原始包；数据许可与引用信息见 [`docs/datasets.md`](docs/datasets.md#5-文献)。
+
+## 许可证
+
+本仓库的代码、页面模板与文档以 [MIT License](LICENSE) 发布。页面展示与脚本处理的第三方数据集（FB15k-237、FB15k、WN18RR、WN18、YAGO3-10、DBP15K）及第三方库（d3.js，BSD-3-Clause）归各自作者所有，遵循其原始许可。
+
