@@ -20,7 +20,8 @@
   - 结构投影：全图 Louvain 社区 + 关系类型画像 / 度数特征做 PCA（不训练嵌入模型）
   - 端到端冒烟脚本 `test_demo.js`（Playwright）
 - **流水线脚本**：`scripts/` 下的数据准备、通用链路预测流水线、实体对齐流水线、模板与构建脚本
-- **文档**：`README.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md`、`docs/datasets.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`LICENSE`
+- **文档**：`README.md`、`NOTICE.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md`、`docs/datasets.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`LICENSE`
+- **数据声明**：新增 `NOTICE.md`，并在 `README.md`、`LICENSE`、`docs/datasets.md`、`index.html` 页脚与 Release 说明中注明——数据集版权归各自原作者所有，仅供学术研究使用，不得用于商业用途
 - **数据发布包（Release 附件）**：`kg-dataset-viz-data-lp.zip`（约 37MB，5 个链路预测数据集整理后的文件）与 `kg-dataset-viz-data-ea.zip`（约 136MB，DBP15K 三个语言对流水线所需全部文件），附 `SHA256SUMS.txt`；解压到 `data/` 即可运行 `scripts/` 流水线
 
 ### 说明

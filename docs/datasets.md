@@ -3,6 +3,8 @@
 本文件记录 8 个公开数据集的来源、文件布局、规模与统计口径，对应 `scripts/` 中的离线页面流水线与 `upload_demo/` 的示例。
 
 > `data/` 与 `out/` 已加入 `.gitignore`：原始数据集体积在 1GB 以上，不随 git 仓库分发；`out/` 是可重新生成的中间产物。整理好的数据打包在 [Release 附件](https://github.com/HangChi/kg-dataset-viz/releases) 里，解压到 `data/` 即可，见 [§6](#6-预打包下载release)。
+>
+> **版权与使用限制**：下列数据集均归各自原作者所有，本项目与 Release 附件仅用于学术研究、教学与学习交流，**仅供研究使用，不得用于商业用途**；商用请联系原作者获取授权。完整声明见 [`NOTICE.md`](../NOTICE.md)。
 
 ## 1. 总表
 
@@ -136,4 +138,4 @@ aa40a810dae4abc0f9dae129ea2f8d19c5df7bdc5c92d89fae1b1f9f1c1a86e5  kg-dataset-viz
 
 - 两个包根目录各有一份 `README-DATA-LP.txt` / `README-DATA-EA.txt` 说明，不会互相覆盖。
 - `lp` 包是 `scripts/prepare_data.py` 的输出，无需再次整理；`ea` 包文件与流水线读取路径一一对应（`scripts/ea_pipeline.py` 里的 `att_triples_*`、`description*.pkl` 都在）。
-- 上游原始文件（`VLyb_*` csv、DBP15K 原始 zip）请从各数据集发布页获取；各数据集遵循其原始许可，仅供研究使用。
+- 上游原始文件（`VLyb_*` csv、DBP15K 原始 zip）请从各数据集发布页获取；各数据集版权归原作者所有，Release 附件仅供学术研究使用、不得用于商业用途（详见 [`NOTICE.md`](../NOTICE.md)）。

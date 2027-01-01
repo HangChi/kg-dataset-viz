@@ -4,6 +4,8 @@
 
 直接打开 [`index.html`](index.html) 即可浏览全部页面：顶部先对比「链路预测 vs 实体对齐」两类任务的差别，再分别进入 5 + 3 个数据集。所有离线页面都内嵌了 d3 v7.9.2 与数据，双击即开、无外部请求。
 
+> **数据声明**：本项目仅用于学术研究、教学与学习交流。页面与 Release 附件中的数据集（FB15k-237、FB15k、WN18RR、WN18、YAGO3-10、DBP15K）**版权归各自原作者所有，仅供研究使用，不得用于商业用途**；完整说明见 [`NOTICE.md`](NOTICE.md)。
+
 ## 文档导航
 
 | 文档 | 内容 |
@@ -11,9 +13,10 @@
 | [docs/USAGE.md](docs/USAGE.md) | **使用说明**：离线页面怎么读、交互图怎么操作、上传 demo 的完整步骤、支持的文件格式、常见问题排查 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与实现：数据流、模块职责、`base.json` 数据模型、算法与阈值、模板派生机制 |
 | [docs/datasets.md](docs/datasets.md) | 8 个数据集的来源、磁盘布局、规模、统计口径与参考指标 |
+| [NOTICE.md](NOTICE.md) | **第三方数据声明**：各数据集版权归属、使用限制（仅供研究、禁止商用） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南：环境、修改流程、验证清单、如何新增数据集、提交规范 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更记录 |
-| [LICENSE](LICENSE) | MIT（代码与文档）；第三方数据集与 d3 遵循各自许可 |
+| [LICENSE](LICENSE) | MIT（代码与文档）；第三方数据集与 d3 遵循各自许可，版权归原作者 |
 
 ## 数据集一览
 
@@ -66,7 +69,7 @@
 │   ├── USAGE.md                 # 使用说明（页面操作、上传 demo、FAQ）
 │   ├── ARCHITECTURE.md          # 架构、数据模型、算法口径与阈值
 │   └── datasets.md              # 数据集来源、字段、统计口径、参考指标
-├── README.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
+├── README.md / NOTICE.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
 ├── requirements.txt
 ├── data/                        # 原始数据与整理后的数据（.gitignore；可从 Release 附件下载，见下）
 └── out/                         # 流水线中间产物与截图（.gitignore，可重新生成）
@@ -99,6 +102,7 @@ unzip -q kg-dataset-viz-data-ea.zip -d data/
 - 校验：在同一目录下载 `SHA256SUMS.txt` 后执行 `shasum -a 256 -c SHA256SUMS.txt`（macOS / Linux 通用；Windows 用 `certutil -hashfile <文件> SHA256` 对照）。
 - `lp` 包已是 `scripts/prepare_data.py` 处理后的结果，不需要再跑 `prepare_data.py`；`ea` 包包含 `ea_pipeline.py` 读取的全部文件（属性三元组与描述 pkl 都在），只去掉了流水线未使用的 `rel_triples_whole_*` 与重复的上游 zip。
 - 想从上游原始文件重新整理（演示 `prepare_data.py`）请自行获取 `VLyb_*` 等原始文件，来源见 [`docs/datasets.md`](docs/datasets.md)。
+- **数据版权归各自原作者所有，Release 附件仅供学术研究与学习交流，不得用于商业用途**；详见 [`NOTICE.md`](NOTICE.md)。
 
 ### 重新生成离线页面
 
@@ -163,5 +167,5 @@ NODE_PATH=<含 playwright 的 node_modules> node scripts/shot.js fb15k237-kg-viz
 
 ## 许可证
 
-本仓库的代码、页面模板与文档以 [MIT License](LICENSE) 发布。页面展示与脚本处理的第三方数据集（FB15k-237、FB15k、WN18RR、WN18、YAGO3-10、DBP15K）及第三方库（d3.js，BSD-3-Clause）归各自作者所有，遵循其原始许可。
+本仓库的代码、页面模板与文档以 [MIT License](LICENSE) 发布。页面展示、脚本处理及 Release 附件分发的第三方数据集（FB15k-237、FB15k、WN18RR、WN18、YAGO3-10、DBP15K）**版权归各自原作者所有，仅供学术研究与学习交流使用，不得用于商业用途**；商用请自行联系原作者获取授权。第三方库 d3.js 遵循 BSD-3-Clause。完整声明见 [`NOTICE.md`](NOTICE.md)。
 
