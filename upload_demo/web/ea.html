@@ -306,6 +306,8 @@ try {
   document.getElementById('doc-h1').textContent = m0.title || '';
   document.getElementById('doc-lead').innerHTML = m0.lead || '';
   document.getElementById('doc-chips').innerHTML = (m0.chips || []).map(c => '<span class="chip">' + c + '</span>').join('') + '<a class="chip" href="/" style="text-decoration:none;border-style:dashed">← 上传另一个数据集</a>';
+  const __foot = document.getElementById('doc-foot');
+  if (__foot && m0.foot) __foot.innerHTML = m0.foot;
 }
 const B = __res.base;
 const fmt = d3.format(",");

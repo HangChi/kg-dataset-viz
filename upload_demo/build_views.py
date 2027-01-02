@@ -50,6 +50,8 @@ try {
   document.getElementById('doc-h1').textContent = m0.title || '';
   document.getElementById('doc-lead').innerHTML = m0.lead || '';
   document.getElementById('doc-chips').innerHTML = (m0.chips || []).map(c => '<span class="chip">' + c + '</span>').join('') + """ + CHIP_LINK + """;
+  const __foot = document.getElementById('doc-foot');
+  if (__foot && m0.foot) __foot.innerHTML = m0.foot;
 }
 """
 
@@ -88,7 +90,7 @@ def build_lp():
     fb = s.index("</footer>", fa) + len("</footer>")
     new_foot = """<footer>
   <div id="foot-data"></div>
-  <div><b>计算</b>：统计、Louvain 社区与结构投影（把「与高度数枢纽是否相连」的特征做 PCA）均由本机 Python 服务完成；全部渲染使用 d3 v7.9.2，离线可用。</div>
+  <div><b>计算</b>：统计、Louvain 社区与结构投影（基于前 24 种关系画像与度数特征做 PCA）均由本机 Python 服务完成；全部渲染使用 d3 v7.9.2，离线可用。</div>
   <div><b>说明</b>：子图是为可读性做过筛选的 2 跳邻域，并非全图的随机采样；全图统计以 01 / 02 节为准。本页是一次性分析结果，重新分析请回到上传页。</div>
 </footer>"""
     s = s[:fa] + new_foot + s[fb:]
