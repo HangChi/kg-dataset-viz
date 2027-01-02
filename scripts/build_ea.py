@@ -15,9 +15,9 @@ def build(lang):
     tpl = open(os.path.join(ROOT, "scripts", "ea_template.html"), encoding="utf-8").read()
     d3 = open(os.path.join(ROOT, "vendor", "d3.min.js"), encoding="utf-8").read()
 
-    h1 = f"DBP15K（{m['lang']}）实体对齐数据集可视化"
-    lead = (f"两张图、{m['align_total']:,} 组对齐对：左侧是{m['left']}（{m['entities'][0]:,} 个实体），右侧是{m['right']}（{m['entities'][1]:,} 个实体）。"
-            f"先看两张图各自的规模、关系画像与度分布，再看对齐对的名称相似度（name bias），最后在双图视图里逐条查看对齐链接、属性与邻居。")
+    h1 = f"DBP15K（{m['lang']}）"
+    lead = (f"跨语言实体对齐基准：{m['left']}（{m['entities'][0]:,} 实体）↔ {m['right']}（{m['entities'][1]:,} 实体），"
+            f"包含 {m['align_total']:,} 组对齐实体对、名称相似度、1 跳结构同构度与 124 节点双图视图。")
     chips = [
         f"<b>DBP15K</b> · {m['lang']}",
         "Sun et al., 2017 / 2018",

@@ -74,87 +74,87 @@ def rep_block(s, start_marker, end_marker, new):
 
 UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
   <div class="topnav-in">
-    <a class="nav-back" href="/">← 上传另一个数据集</a>
+    <a class="nav-back" href="/">← 返回上传</a>
     <div class="nav-links">
-      <a href="#sec-overview">01 总览</a>
-      <a href="#sec-structure">02 结构</a>
-      <a href="#sec-graph">03 图谱</a>
-      <a href="#sec-embed">04 投影</a>
+      <a href="#sec-overview">总览</a>
+      <a href="#sec-structure">结构</a>
+      <a href="#sec-graph">图谱</a>
+      <a href="#sec-embed">投影</a>
       <span class="nav-sep" aria-hidden="true"></span>
-      <a class="tool-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
-      <a class="tool-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
-      <a class="tool-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
-      <a class="pri-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
+      <a class="tool-pill" id="nav-compare" href="#" style="display:none">基准对比</a>
+      <a class="tool-pill" id="nav-report" href="#" style="display:none">报告 / LaTeX</a>
+      <a class="tool-pill" id="nav-clean" href="#" style="display:none">清洗导出</a>
+      <a class="pri-pill" id="nav-export" href="#" style="display:none">导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
 
 UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
   <div class="topnav-in">
-    <a class="nav-back" href="/">← 上传另一个数据集</a>
+    <a class="nav-back" href="/">← 返回上传</a>
     <div class="nav-links">
-      <a href="#sec-overview">01 总览</a>
-      <a href="#sec-structure">02 特征</a>
-      <a href="#sec-graph">03 双图</a>
+      <a href="#sec-overview">总览</a>
+      <a href="#sec-structure">特征</a>
+      <a href="#sec-graph">双图</a>
       <span class="nav-sep" aria-hidden="true"></span>
-      <a class="tool-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
-      <a class="tool-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
-      <a class="pri-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
+      <a class="tool-pill" id="nav-compare" href="#" style="display:none">基准对比</a>
+      <a class="tool-pill" id="nav-report" href="#" style="display:none">报告 / LaTeX</a>
+      <a class="pri-pill" id="nav-export" href="#" style="display:none">导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
 
 
 EXPLORE_CSS = """
-.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 9px; padding:10px 16px; background:linear-gradient(180deg,#f7f3ea,#f3eee3); border-bottom:1px solid var(--line); font-size:12px}
-.exp-tag{font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#9a4406; background:#f8ebd4; border:1px solid #e7d0a5; border-radius:6px; padding:3px 7px; white-space:nowrap}
+.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 9px; padding:10px 16px; background:linear-gradient(180deg,#f3f4f6,#eef0f3); border-bottom:1px solid var(--line); font-size:12px}
+.exp-tag{font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:3px 7px; white-space:nowrap}
 .exp-ac{position:relative; display:inline-flex; align-items:center}
-.exp-ac input{width:210px; height:30px; padding:0 10px 0 30px; border:1px solid var(--line-2); border-radius:8px; background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='7' cy='7' r='4.75' stroke='%238d8679' stroke-width='1.5'/%3E%3Cpath d='M10.7 10.7L14 14' stroke='%238d8679' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 9px center / 13px 13px; font:12.5px inherit; color:var(--ink); outline:none; box-shadow:inset 0 1px 2px rgba(28,27,25,.03); transition:border-color .15s, box-shadow .15s, background-color .15s}
-.exp-ac input:hover{border-color:#bfb5a2; background-color:#fff}
-.exp-ac input:focus{border-color:var(--accent); background-color:#fff; box-shadow:0 0 0 3px rgba(180,83,9,.12)}
-.exp-ac input::placeholder{color:#a0988a}
-.exp-bar select{height:30px; font:500 12px/1 inherit; padding:0 26px 0 9px; border:1px solid var(--line-2); border-radius:8px; background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%236f6a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center / 11px 11px; color:var(--ink); appearance:none; -webkit-appearance:none; cursor:pointer; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:border-color .15s, background-color .15s, box-shadow .15s}
-.exp-bar select:hover{border-color:#bfb5a2; background-color:#fff}
-.exp-bar select:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(180,83,9,.13)}
-.exp-drop{position:absolute; top:calc(100% + 5px); left:0; width:308px; max-height:248px; overflow:auto; scrollbar-width:thin; scrollbar-color:#d5cebf transparent; background:#fffdf9; border:1px solid var(--line-2); border-radius:10px; box-shadow:0 12px 28px rgba(30,20,5,.15); padding:4px; z-index:40; display:none}
+.exp-ac input{width:210px; height:30px; padding:0 10px 0 30px; border:1px solid var(--line-2); border-radius:8px; background:#ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='7' cy='7' r='4.75' stroke='%236b7280' stroke-width='1.5'/%3E%3Cpath d='M10.7 10.7L14 14' stroke='%236b7280' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 9px center / 13px 13px; font:12.5px inherit; color:var(--ink); outline:none; box-shadow:inset 0 1px 2px rgba(15,23,42,.03); transition:border-color .15s, box-shadow .15s, background-color .15s}
+.exp-ac input:hover{border-color:#9ca3af; background-color:#fff}
+.exp-ac input:focus{border-color:var(--accent); background-color:#fff; box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.exp-ac input::placeholder{color:#9ca3af}
+.exp-bar select{height:30px; font:500 12px/1 inherit; padding:0 26px 0 9px; border:1px solid var(--line-2); border-radius:8px; background:#ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%234b5563' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center / 11px 11px; color:var(--ink); appearance:none; -webkit-appearance:none; cursor:pointer; box-shadow:0 1px 1px rgba(15,23,42,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:border-color .15s, background-color .15s, box-shadow .15s}
+.exp-bar select:hover{border-color:#9ca3af; background-color:#fff}
+.exp-bar select:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.13)}
+.exp-drop{position:absolute; top:calc(100% + 5px); left:0; width:308px; max-height:248px; overflow:auto; scrollbar-width:thin; scrollbar-color:#d1d5db transparent; background:#ffffff; border:1px solid var(--line-2); border-radius:10px; box-shadow:0 12px 28px rgba(15,23,42,.15); padding:4px; z-index:40; display:none}
 .exp-drop.open{display:block}
 .exp-opt{display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 9px; border-radius:7px; cursor:pointer; font-size:12px; transition:background .12s}
-.exp-opt:hover{background:#f3eee3}
+.exp-opt:hover{background:#eef0f3}
 .exp-opt .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:500}
 .exp-opt .dg{font-family:var(--mono); font-size:11px; color:var(--faint); white-space:nowrap}
-.exp-btn{height:30px; display:inline-flex; align-items:center; justify-content:center; gap:5px; font:500 12px/1 inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line-2); background:#fffdf9; color:#34302a; cursor:pointer; white-space:nowrap; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
-.exp-btn:hover{background:#f5f0e5; border-color:#bfb5a2; color:var(--ink); box-shadow:0 2px 5px rgba(28,27,25,.07)}
+.exp-btn{height:30px; display:inline-flex; align-items:center; justify-content:center; gap:5px; font:500 12px/1 inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line-2); background:#ffffff; color:#1f2937; cursor:pointer; white-space:nowrap; box-shadow:0 1px 1px rgba(15,23,42,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
+.exp-btn:hover{background:#eef0f3; border-color:#9ca3af; color:var(--ink); box-shadow:0 2px 5px rgba(15,23,42,.07)}
 .exp-btn:active{transform:translateY(.5px); box-shadow:none}
-.exp-btn:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(180,83,9,.14)}
-.exp-btn.pri{background:#1c1b19; border-color:#1c1b19; color:#fffdf8; box-shadow:0 1px 2px rgba(28,27,25,.18)}
-.exp-btn.pri:hover{background:#34312b; border-color:#34312b; color:#fff; box-shadow:0 2px 6px rgba(28,27,25,.24)}
+.exp-btn:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.14)}
+.exp-btn.pri{background:#111827; border-color:#111827; color:#ffffff; box-shadow:0 1px 2px rgba(15,23,42,.18)}
+.exp-btn.pri:hover{background:#1f2937; border-color:#1f2937; color:#fff; box-shadow:0 2px 6px rgba(15,23,42,.24)}
 .exp-msg{font-size:12px; color:var(--muted)}
-.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; background:#fbf8f0; border-bottom:1px solid var(--line); font-size:12.5px}
+.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; background:#f9fafb; border-bottom:1px solid var(--line); font-size:12.5px}
 .path-bar.open{display:flex}
-.path-out{width:100%; font-size:12px; color:#3a362f; line-height:1.7; margin-top:2px}
-.path-out .chain{background:#fffdf8; border:1px solid #ebe4d5; border-radius:8px; padding:5px 10px; margin-top:5px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
+.path-out{width:100%; font-size:12px; color:#1f2937; line-height:1.7; margin-top:2px}
+.path-out .chain{background:#ffffff; border:1px solid #e5e7eb; border-radius:8px; padding:5px 10px; margin-top:5px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
 .d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
-.d-acts button{height:28px; display:inline-flex; align-items:center; font:500 11.5px/1 inherit; padding:0 10px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#34302a; cursor:pointer; box-shadow:0 1px 1px rgba(28,27,25,.04); transition:background .15s, border-color .15s, transform .08s}
-.d-acts button:hover{background:#eee7d8; border-color:#bfb5a2}
+.d-acts button{height:28px; display:inline-flex; align-items:center; font:500 11.5px/1 inherit; padding:0 10px; border-radius:7px; border:1px solid var(--line-2); background:#f8fafc; color:#1f2937; cursor:pointer; box-shadow:0 1px 1px rgba(15,23,42,.04); transition:background .15s, border-color .15s, transform .08s}
+.d-acts button:hover{background:#e5e7eb; border-color:#9ca3af}
 .d-acts button:active{transform:translateY(.5px)}
 @keyframes modalIn{from{opacity:0; transform:translateY(8px) scale(.985)}to{opacity:1; transform:none}}
-.kg-modal-bg{position:fixed; inset:0; background:rgba(24,20,14,.44); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
+.kg-modal-bg{position:fixed; inset:0; background:rgba(15,23,42,.44); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
 .kg-modal-bg.open{display:flex}
-.kg-modal{background:#fffdf8; border:1px solid var(--line-2); border-radius:16px; width:min(760px, 96vw); max-height:86vh; overflow:auto; scrollbar-width:thin; scrollbar-color:#d5cebf transparent; padding:20px 24px; box-shadow:0 22px 60px rgba(20,15,8,.26); animation:modalIn .18s ease-out}
+.kg-modal{background:#ffffff; border:1px solid var(--line-2); border-radius:16px; width:min(760px, 96vw); max-height:86vh; overflow:auto; scrollbar-width:thin; scrollbar-color:#d1d5db transparent; padding:20px 24px; box-shadow:0 22px 60px rgba(15,23,42,.26); animation:modalIn .18s ease-out}
 .kg-modal-h{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:14px}
 .kg-modal-h h3{margin:0; font-size:16px; font-weight:650; letter-spacing:-.01em}
-.kg-modal pre{background:#f7f4ec; border:1px solid var(--line); border-radius:10px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#2b2823; margin:12px 0; scrollbar-width:thin; scrollbar-color:#d5cebf transparent}
-.kg-modal .m-tabs{display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:#e8e3d7; border:1px solid #ddd6c5; flex-wrap:wrap}
-.kg-modal .m-tabs button{height:28px; display:inline-flex; align-items:center; font:500 12px/1 inherit; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#544e44; cursor:pointer; transition:all .15s}
-.kg-modal .m-tabs button:hover{background:rgba(255,253,248,.7); color:var(--ink)}
-.kg-modal .m-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#fffdf8; box-shadow:0 1px 3px rgba(28,27,25,.2)}
+.kg-modal pre{background:#f3f4f6; border:1px solid var(--line); border-radius:10px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#1f2937; margin:12px 0; scrollbar-width:thin; scrollbar-color:#d1d5db transparent}
+.kg-modal .m-tabs{display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:#ebedf0; border:1px solid #d1d5db; flex-wrap:wrap}
+.kg-modal .m-tabs button{height:28px; display:inline-flex; align-items:center; font:500 12px/1 inherit; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#374151; cursor:pointer; transition:all .15s}
+.kg-modal .m-tabs button:hover{background:rgba(255,255,255,.7); color:var(--ink)}
+.kg-modal .m-tabs button.on{background:#111827; border-color:#111827; color:#ffffff; box-shadow:0 1px 3px rgba(15,23,42,.2)}
 .kg-modal .m-opts{display:flex; flex-direction:column; gap:7px; margin:12px 0; font-size:13px}
-.kg-modal .m-opts label{display:flex; align-items:center; gap:9px; padding:7px 10px; border-radius:9px; border:1px solid var(--line); background:#faf7f0; cursor:pointer; transition:background .14s, border-color .14s}
-.kg-modal .m-opts label:hover{background:#f4efe4; border-color:var(--line-2)}
-.kg-modal .m-opts label:has(input:checked){background:#fdf5e6; border-color:#e0c492}
-.kg-modal .m-opts input[type=checkbox]{appearance:none; -webkit-appearance:none; width:15px; height:15px; margin:0; flex:0 0 15px; border-radius:4px; border:1.5px solid #c5bba7; background:#fffdf9; cursor:pointer}
-.kg-modal .m-opts input[type=checkbox]:checked{border-color:var(--accent); background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.2 7.4L8.2 2.8' stroke='%23fffdf8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 9px 9px}
-.kg-modal .m-sum{background:#f6f2e8; border:1px solid var(--line); border-radius:10px; padding:11px 14px; font-size:12.5px; line-height:1.7; margin:10px 0}
+.kg-modal .m-opts label{display:flex; align-items:center; gap:9px; padding:7px 10px; border-radius:9px; border:1px solid var(--line); background:#f8fafc; cursor:pointer; transition:background .14s, border-color .14s}
+.kg-modal .m-opts label:hover{background:#f3f4f6; border-color:var(--line-2)}
+.kg-modal .m-opts label:has(input:checked){background:#eff6ff; border-color:#93c5fd}
+.kg-modal .m-opts input[type=checkbox]{appearance:none; -webkit-appearance:none; width:15px; height:15px; margin:0; flex:0 0 15px; border-radius:4px; border:1.5px solid #cbd5e1; background:#ffffff; cursor:pointer}
+.kg-modal .m-opts input[type=checkbox]:checked{border-color:var(--accent); background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.2 7.4L8.2 2.8' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 9px 9px}
+.kg-modal .m-sum{background:#f3f4f6; border:1px solid var(--line); border-radius:10px; padding:11px 14px; font-size:12.5px; line-height:1.7; margin:10px 0}
 .kg-modal .m-acts{display:flex; gap:8px; align-items:center; margin-top:14px; flex-wrap:wrap}
 """
 
@@ -381,7 +381,7 @@ LP_EXPLORE_JS = """
       if (!slot) return;
       if (d.id && String(d.id).startsWith('__comm:')){
         const ci = parseInt(String(d.id).slice(7), 10) || 0;
-        slot.innerHTML = `<div class="d-acts"><button data-act="drill" style="background:#1c1b19;color:#f6f2e9;border-color:#1c1b19">下钻查看该社区核心实体子图 →</button></div>`;
+        slot.innerHTML = `<div class="d-acts"><button data-act="drill" style="background:#111827;color:#f9fafb;border-color:#111827">下钻查看该社区核心实体子图 →</button></div>`;
         slot.querySelector('[data-act="drill"]').onclick = () => drillCommunity(ci);
         return;
       }
@@ -514,7 +514,7 @@ LP_EXPLORE_JS = """
         if (d < bestDist){ bestDist = d; bestBm = bm; }
       });
       const rows = [cur, ...bms].map(x =>
-        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities)}</td><td>${fmt(x.relations)}</td><td>${fmt(x.triples)}</td><td>${Number(x.avg_degree).toFixed(1)}</td><td>${x.rev_leak}%</td><td>${x.sym_pct}%</td></tr>`).join('');
+        `<tr style="${x.self ? 'background:#eff6ff;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities)}</td><td>${fmt(x.relations)}</td><td>${fmt(x.triples)}</td><td>${Number(x.avg_degree).toFixed(1)}</td><td>${x.rev_leak}%</td><td>${x.sym_pct}%</td></tr>`).join('');
       box.innerHTML = `<div class="kg-modal-h"><h3>与经典链路预测基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
         <div class="m-sum">结构画像最接近 <b>${esc(bestBm.dataset)}</b>；参考基线建议：<b>${esc(bestBm.models)}</b>。</div>
         <table class="asym-tbl" style="margin-top:8px"><thead><tr><th>数据集</th><th>实体</th><th>关系</th><th>三元组</th><th>平均度</th><th>逆向泄漏</th><th>对称占比</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -658,7 +658,7 @@ EA_EXPLORE_JS = """
         struct_med: (B.struct_sim && B.struct_sim.stats ? B.struct_sim.stats.median : 0), self: true,
       };
       const rows = [cur, ...bms].map(x =>
-        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities[0])} / ${fmt(x.entities[1])}</td><td>${fmt(x.pairs)}</td><td>${x.avg_degree[0]} / ${x.avg_degree[1]}</td><td>${x.name_exact}%</td><td>${Number(x.struct_med).toFixed(3)}</td></tr>`).join('');
+        `<tr style="${x.self ? 'background:#eff6ff;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities[0])} / ${fmt(x.entities[1])}</td><td>${fmt(x.pairs)}</td><td>${x.avg_degree[0]} / ${x.avg_degree[1]}</td><td>${x.name_exact}%</td><td>${Number(x.struct_med).toFixed(3)}</td></tr>`).join('');
       const tip = cur.name_exact >= 35 ? '当前数据集名称完全一致率高（强 name bias），评测建议做去名称消融。'
         : (cur.struct_med < 0.25 ? '1 跳结构同构度偏低，纯 GNN 易受限，建议融合多跳邻域、属性或名称信息。' : '结构同构度较好，适合评测图结构对齐模型（Dual-AMN / RREA / GCN-Align）。');
       box.innerHTML = `<div class="kg-modal-h"><h3>与经典实体对齐基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
@@ -677,7 +677,7 @@ def _apply_lp_common(s):
     b = s.index("<footer>", a)
     new_sec = """<!-- 04 结构投影 -->
 <section class="sec" id="sec-embed">
-  <div class="sec-head"><span class="sec-no">04</span><h2>结构投影 · Louvain 社区 × 连接模式</h2><span class="sec-sub">Projection</span></div>
+  <div class="sec-head"><h2>结构投影（Louvain 社区 × 连接模式）</h2></div>
   <p class="sec-desc" id="embed-desc"></p>
   <div class="card scatter-card">
     <div class="scatter-head">
@@ -692,7 +692,7 @@ def _apply_lp_common(s):
     <div class="cap" id="cap-scatter"></div>
   </div>
   <div class="card" id="err-card" style="display:none;margin-top:18px">
-    <div class="card-head"><span class="t">模型预测错误诊断 · Error Analysis</span><span class="s" id="err-sub"></span></div>
+    <div class="card-head"><span class="t">模型预测错误诊断</span><span class="s" id="err-sub"></span></div>
     <div class="metrics" id="err-kpis" style="margin:8px 0 14px"></div>
     <div class="grid-2" style="margin-top:8px">
       <div>
@@ -782,8 +782,6 @@ def build_lp():
     s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', LP_EXPLORE_HTML)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 知识图谱数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
-    s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
-            '<div class="eyebrow">Upload Dataset Explorer · 本地上传</div>')
     s = _apply_lp_common(s)
 
     # 去掉内嵌 DATA，d3 改由本地服务提供
@@ -804,8 +802,6 @@ def build_ea():
     s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', EA_EXPLORE_HTML)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 实体对齐数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
-    s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
-            '<div class="eyebrow">Entity Alignment · Upload Explorer</div>')
     s = rep(s, "<footer>\n  __FOOT__\n</footer>", '<footer id="doc-foot"></footer>')
     s = rep(s, "<script>const DATA = __DATA__;</script>\n", "")
     s = rep(s, "<script>__D3__</script>", '<script src="/d3.min.js"></script>')
@@ -825,18 +821,16 @@ def export_offline_html(payload):
     m = base["meta"]
     title = _html.escape(m.get("title") or m.get("dataset") or "知识图谱可视化")
     lead = m.get("lead") or ""
-    chips_list = list(m.get("chips") or []) + ["离线导出单文件 · 零外部依赖"]
+    chips_list = list(m.get("chips") or []) + ["离线导出"]
     chips_html = "\n".join(f'    <span class="chip">{c}</span>' for c in chips_list)
 
     if task == "lp":
         s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
         nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
                f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "上传数据集"))} · 离线报告</span>'
-               f'<div class="nav-links"><a href="#sec-overview">01 总览</a><a href="#sec-structure">02 结构</a>'
-               f'<a href="#sec-graph">03 图谱</a><a href="#sec-embed">04 投影</a></div></div></nav>')
+               f'<div class="nav-links"><a href="#sec-overview">总览</a><a href="#sec-structure">结构</a>'
+               f'<a href="#sec-graph">图谱</a><a href="#sec-embed">投影</a></div></div></nav>')
         s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", nav)
-        s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
-                '<div class="eyebrow">Knowledge Graph Explorer · 离线导出</div>')
         s = _apply_lp_common(s)
         s = rep(s, 'const B = DATA.base, S = DATA.scatter, M = DATA.metrics;', 'const B = DATA.base, S = DATA.scatter;')
         blob = json.dumps({"base": base, "scatter": payload["scatter"]}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
@@ -848,11 +842,9 @@ def export_offline_html(payload):
     s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
     nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
            f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "实体对齐数据集"))} · 离线报告</span>'
-           f'<div class="nav-links"><a href="#sec-overview">01 总览</a><a href="#sec-structure">02 特征</a>'
-           f'<a href="#sec-graph">03 双图</a></div></div></nav>')
+           f'<div class="nav-links"><a href="#sec-overview">总览</a><a href="#sec-structure">特征</a>'
+           f'<a href="#sec-graph">双图</a></div></div></nav>')
     s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", nav)
-    s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
-            '<div class="eyebrow">Entity Alignment · 离线导出</div>')
     s = _apply_ea_common(s)
     blob = json.dumps(base, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     foot = m.get("foot") or ""

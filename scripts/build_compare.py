@@ -91,8 +91,8 @@ TEMPLATE = """<!DOCTYPE html>
 <title>知识图谱数据集横向对比 · Compare</title>
 <style>
 :root{
-  --bg:#f3f1ec; --card:#fffdf8; --ink:#1c1b19; --muted:#6f6a61; --faint:#928b7e;
-  --line:#e5dfd2; --line-2:#d5cebf; --accent:#b45309; --lp:#1d4ed8; --ea:#0f766e;
+  --bg:#f5f6f8; --card:#ffffff; --ink:#111827; --muted:#4b5563; --faint:#6b7280;
+  --line:#e5e7eb; --line-2:#d1d5db; --accent:#2563eb; --lp:#1d4ed8; --ea:#0f766e;
   --mono:"SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 *{box-sizing:border-box}
@@ -100,32 +100,27 @@ html{scroll-behavior:smooth}
 body{margin:0; background:var(--bg); color:var(--ink);
   font:14.5px/1.65 -apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased}
-.topnav{position:sticky; top:0; z-index:50; background:rgba(243,241,236,.88); backdrop-filter:saturate(1.2) blur(10px); -webkit-backdrop-filter:saturate(1.2) blur(10px); border-bottom:1px solid var(--line); box-shadow:0 1px 6px rgba(40,30,15,.03)}
+.topnav{position:sticky; top:0; z-index:50; background:rgba(245,246,248,.88); backdrop-filter:saturate(1.2) blur(10px); -webkit-backdrop-filter:saturate(1.2) blur(10px); border-bottom:1px solid var(--line); box-shadow:0 1px 6px rgba(15,23,42,.03)}
 .topnav-in{max-width:1220px; margin:0 auto; padding:9px 28px; display:flex; align-items:center; gap:8px 10px; flex-wrap:wrap}
-.nav-back{height:31px; display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:#34302a; text-decoration:none; font-weight:500; padding:0 11px; border-radius:8px; border:1px solid var(--line-2); background:#fffdf9; white-space:nowrap; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
-.nav-back:hover{background:#f5f0e5; border-color:#bfb5a2; color:var(--ink); box-shadow:0 2px 5px rgba(28,27,25,.07)}
+.nav-back{height:31px; display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:#1f2937; text-decoration:none; font-weight:500; padding:0 11px; border-radius:8px; border:1px solid var(--line-2); background:#ffffff; white-space:nowrap; box-shadow:0 1px 1px rgba(15,23,42,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
+.nav-back:hover{background:#eef0f3; border-color:#9ca3af; color:var(--ink); box-shadow:0 2px 5px rgba(15,23,42,.07)}
 .nav-back:active{transform:translateY(.5px); box-shadow:none}
-.nav-sw{height:31px; font:500 12.5px/1 inherit; padding:0 28px 0 11px; border-radius:8px; border:1px solid var(--line-2); background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%236f6a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 12px 12px; color:var(--ink); appearance:none; -webkit-appearance:none; cursor:pointer; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:border-color .15s, background-color .15s, box-shadow .15s}
-.nav-sw:hover{border-color:#bfb5a2; background-color:#fff}
-.nav-sw:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(180,83,9,.14)}
+.nav-sw{height:31px; font:500 12.5px/1 inherit; padding:0 28px 0 11px; border-radius:8px; border:1px solid var(--line-2); background:#ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%234b5563' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 12px 12px; color:var(--ink); appearance:none; -webkit-appearance:none; cursor:pointer; box-shadow:0 1px 1px rgba(15,23,42,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:border-color .15s, background-color .15s, box-shadow .15s}
+.nav-sw:hover{border-color:#9ca3af; background-color:#fff}
+.nav-sw:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.14)}
 .nav-links{margin-left:auto; display:flex; align-items:center; gap:5px}
 .nav-links a{height:30px; display:inline-flex; align-items:center; font-size:12px; font-weight:500; color:var(--muted); text-decoration:none; padding:0 9px; border-radius:7px; transition:all .15s}
-.nav-links a:hover{background:#e9e3d5; color:var(--ink)}
+.nav-links a:hover{background:#e5e7eb; color:var(--ink)}
 
-.wrap{max-width:1220px; margin:0 auto; padding:34px 28px 72px}
-.eyebrow{font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:var(--accent); font-weight:600; display:flex; align-items:center; gap:10px}
-.eyebrow::before{content:""; width:22px; height:1px; background:var(--accent)}
-h1{font-size:clamp(28px,3.4vw,38px); line-height:1.18; letter-spacing:-.02em; margin:14px 0 10px}
-.lead{max-width:860px; color:#4d4840; font-size:15px; margin:0}
+.wrap{max-width:1220px; margin:0 auto; padding:28px 28px 72px}
+h1{font-size:clamp(24px,3vw,32px); line-height:1.2; letter-spacing:-.02em; margin:0 0 8px}
+.lead{max-width:860px; color:var(--muted); font-size:14px; margin:0}
 
-.sec{margin-top:44px; scroll-margin-top:64px}
-.sec-head{display:flex; align-items:baseline; gap:12px; border-bottom:1px solid var(--line-2); padding-bottom:11px; margin-bottom:16px}
-.sec-no{font:600 12px/1 var(--mono); color:var(--lp)}
-.sec-head.ea .sec-no{color:var(--ea)}
-.sec-head h2{margin:0; font-size:21px; letter-spacing:-.01em}
-.sec-sub{color:var(--faint); font-size:11px; letter-spacing:.16em; text-transform:uppercase; margin-left:auto}
+.sec{margin-top:38px; scroll-margin-top:64px}
+.sec-head{display:flex; align-items:baseline; gap:10px; border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px}
+.sec-head h2{margin:0; font-size:18px; letter-spacing:-.01em}
 
-.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; box-shadow:0 1px 0 rgba(60,45,20,.03)}
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; box-shadow:0 1px 0 rgba(15,23,42,.03)}
 .card-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px}
 .card-head .t{font-size:13.5px; font-weight:600}
 .card-head .s{font-size:11.5px; color:var(--faint)}
@@ -138,39 +133,39 @@ table.cmp th{font-weight:600; color:var(--muted); padding:7px 8px; border-bottom
 table.cmp th:first-child{text-align:left}
 table.cmp th:hover{color:var(--ink)}
 table.cmp th.sorted{color:var(--accent)}
-table.cmp td{padding:8px 8px; border-bottom:1px dashed #eee8dc; text-align:right; font-family:var(--mono); font-variant-numeric:tabular-nums; white-space:nowrap}
+table.cmp td{padding:8px 8px; border-bottom:1px dashed #e5e7eb; text-align:right; font-family:var(--mono); font-variant-numeric:tabular-nums; white-space:nowrap}
 table.cmp td:first-child{text-align:left; font-family:inherit}
 table.cmp tr:last-child td{border-bottom:none}
 table.cmp a.ds-lnk{color:var(--ink); text-decoration:none; font-weight:600; display:inline-flex; align-items:center; gap:7px}
 table.cmp a.ds-lnk:hover{color:var(--accent)}
 table.cmp .dot{width:8px; height:8px; border-radius:50%; display:inline-block}
-.badge-warn{background:#fdf0e4; color:#b45309; padding:1px 6px; border-radius:5px; font-weight:600}
+.badge-warn{background:#fdf0e4; color:#2563eb; padding:1px 6px; border-radius:5px; font-weight:600}
 .badge-ok{background:#e9f6f0; color:#0f766e; padding:1px 6px; border-radius:5px; font-weight:600}
 
 .chart{width:100%; height:auto; display:block; overflow:visible}
-.chart .tick{font:10px var(--mono); fill:#8d8679}
-.chart .lbl{font-size:11.5px; fill:#3a362f; font-weight:500}
+.chart .tick{font:10px var(--mono); fill:#6b7280}
+.chart .lbl{font-size:11.5px; fill:#1f2937; font-weight:500}
 .chart .axis-t{font-size:10.5px; fill:var(--faint)}
 
 .leg-pills{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px}
-.lpill{display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:500; color:#45413a; background:#f7f3ea; border:1px solid #e7dfd0; border-radius:99px; padding:4px 11px; cursor:pointer; user-select:none; transition:background .15s, border-color .15s, color .15s, transform .08s, box-shadow .15s}
-.lpill:hover{background:#efe8d9; border-color:#d4c9b4; box-shadow:0 1px 3px rgba(28,27,25,.06)}
+.lpill{display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:500; color:#374151; background:#f3f4f6; border:1px solid #e5e7eb; border-radius:99px; padding:4px 11px; cursor:pointer; user-select:none; transition:background .15s, border-color .15s, color .15s, transform .08s, box-shadow .15s}
+.lpill:hover{background:#e5e7eb; border-color:#d1d5db; box-shadow:0 1px 3px rgba(15,23,42,.06)}
 .lpill:active{transform:translateY(.5px)}
 .lpill i{width:9px; height:9px; border-radius:50%}
-.lpill.on{background:#1c1b19; color:#f6f2e9; border-color:#1c1b19; box-shadow:0 2px 6px rgba(28,27,25,.18)}
+.lpill.on{background:#111827; color:#f9fafb; border-color:#111827; box-shadow:0 2px 6px rgba(15,23,42,.18)}
 .lpill.dim{opacity:.45}
 
 .stack-list{display:flex; flex-direction:column; gap:10px; margin-top:6px}
 .stack-row{display:grid; grid-template-columns:86px 1fr; align-items:center; gap:10px; font-size:12px}
-.stack-row .nm{font-weight:600; color:#3a362f}
+.stack-row .nm{font-weight:600; color:#1f2937}
 .stack-bar{display:flex; height:16px; gap:2px; border-radius:4px; overflow:hidden}
 .stack-bar .seg{height:100%; min-width:2px; border-radius:2px}
-.stack-leg{display:flex; flex-wrap:wrap; gap:14px; margin-top:10px; font-size:11.5px; color:#45413a}
+.stack-leg{display:flex; flex-wrap:wrap; gap:14px; margin-top:10px; font-size:11.5px; color:#374151}
 .stack-leg span{display:inline-flex; align-items:center; gap:5px}
 .stack-leg i{width:9px; height:9px; border-radius:2px; display:inline-block}
 
-.tip{position:fixed; pointer-events:none; opacity:0; background:#1c1b19; color:#f6f2e9; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.5; z-index:99; max-width:300px; box-shadow:0 8px 22px rgba(20,15,5,.22); transition:opacity .1s}
-.tip small{display:block; color:#b9b2a3; font-size:11px}
+.tip{position:fixed; pointer-events:none; opacity:0; background:#111827; color:#f9fafb; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.5; z-index:99; max-width:300px; box-shadow:0 8px 22px rgba(15,23,42,.22); transition:opacity .1s}
+.tip small{display:block; color:#9ca3af; font-size:11px}
 
 footer{margin-top:52px; padding-top:16px; border-top:1px solid var(--line-2); color:var(--faint); font-size:12px; line-height:1.8}
 @media (max-width:960px){.grid-2{grid-template-columns:1fr}}
@@ -197,20 +192,19 @@ footer{margin-top:52px; padding-top:16px; border-top:1px solid var(--line-2); co
       </optgroup>
     </select>
     <div class="nav-links">
-      <a href="#sec-lp">A 链路预测对比</a>
-      <a href="#sec-ea">B 实体对齐对比</a>
+      <a href="#sec-lp">链路预测对比</a>
+      <a href="#sec-ea">实体对齐对比</a>
     </div>
   </div>
 </nav>
 
 <div class="wrap">
-  <div class="eyebrow">Cross-Dataset Benchmark Comparison</div>
-  <h1>知识图谱公开数据集横向对比</h1>
-  <p class="lead">把 5 个链路预测基准与 3 个实体对齐基准放到同一坐标系下对照：直观比较度分布重尾程度、测试集逆向/重对泄漏率、关系基数与语义模式差异，以及实体对齐中「名称偏差 vs 结构同构度」的反差。</p>
+  <h1>数据集横向对比</h1>
+  <p class="lead">同坐标系对比 5 个链路预测基准与 3 个实体对齐基准的度分布、测试泄漏率、关系基数/语义模式及名称偏差与结构同构度。</p>
 
   <!-- A: 链路预测对比 -->
   <section class="sec" id="sec-lp">
-    <div class="sec-head"><span class="sec-no">A</span><h2>链路预测数据集 · 5 个基准横向对比</h2><span class="sec-sub">Link Prediction</span></div>
+    <div class="sec-head"><h2>链路预测基准对比（5 个）</h2></div>
 
     <div class="card">
       <div class="card-head"><span class="t">核心结构与泄漏指标总表</span><span class="s">点击列头可排序 · 点击数据集名进入详情页</span></div>
@@ -245,7 +239,7 @@ footer{margin-top:52px; padding-top:16px; border-top:1px solid var(--line-2); co
 
   <!-- B: 实体对齐对比 -->
   <section class="sec" id="sec-ea">
-    <div class="sec-head ea"><span class="sec-no">B</span><h2>实体对齐数据集 · DBP15K 三语言对横向对比</h2><span class="sec-sub">Entity Alignment</span></div>
+    <div class="sec-head ea"><h2>实体对齐基准对比（DBP15K 三语言对）</h2></div>
 
     <div class="card">
       <div class="card-head"><span class="t">规模、采样度数偏差与对齐信号总表</span><span class="s">点击语言对进入双图详情页</span></div>
@@ -350,11 +344,11 @@ function hideTip(){ tip.style('opacity', 0); }
   const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
   const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
   [1, .1, .01, .001, .0001].filter(v => v >= minp * 0.65).forEach(v => {
-    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#e5e7eb');
     g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v === 1 ? '1' : String(v).replace('0.', '.'));
   });
   [1, 10, 100, 1000, 10000].filter(v => v <= maxk).forEach(v => {
-    g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#f4f0e7');
+    g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#f3f4f6');
     g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 17).attr('text-anchor', 'middle').text(fmt(v));
   });
   g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 35).attr('text-anchor', 'end').text('无向度 k · 对数刻度');
@@ -393,7 +387,7 @@ function hideTip(){ tip.style('opacity', 0); }
   const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
   const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
   [0, 25, 50, 75, 100].forEach(v => {
-    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#e5e7eb');
     g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v + '%');
   });
   const cols = {rev: '#c2410c', same: '#1d4ed8'};
@@ -475,7 +469,7 @@ function hideTip(){ tip.style('opacity', 0); }
   const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
   const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
   [0, 20, 40, 60, 80].forEach(v => {
-    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#e5e7eb');
     g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v + '%');
   });
   const grp = g.selectAll('g.b').data(ds).join('g').attr('transform', d => `translate(${x0(d.code)},0)`);
@@ -516,7 +510,7 @@ function hideTip(){ tip.style('opacity', 0); }
   const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
   const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
   y.ticks(4).forEach(v => {
-    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+    g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#e5e7eb');
     g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v);
   });
   const grp = g.selectAll('g.b').data(ds).join('g').attr('transform', d => `translate(${x0(d.code)},0)`);
