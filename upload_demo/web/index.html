@@ -108,8 +108,8 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
   <div class="chips">
     <span class="chip">txt / tsv / csv / json / zip</span>
     <span class="chip">自动判定：链路预测 / 实体对齐</span>
+    <span class="chip">支持百万级三元组 · 流式上传</span>
     <span class="chip">统计 · 质量检查 · 社区 · 子图 · 结构投影</span>
-    <span class="chip">不训练嵌入模型</span>
   </div>
 </header>
 
@@ -120,7 +120,7 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
     <div class="drop" id="drop">
       <div class="drop-ico">＋</div>
       <div class="drop-t">把文件或文件夹拖到这里</div>
-      <div class="drop-s">每个文件不超过 60MB，单次最多 60 个文件</div>
+      <div class="drop-s">单文件最大 512MB，解压总量上限 1.5GB（支持百万级三元组），单次最多 120 个文件</div>
       <div class="drop-btns">
         <button class="btn primary" id="pick-files">选择文件</button>
         <button class="btn" id="pick-dir">选择文件夹</button>
@@ -209,7 +209,10 @@ const ROLES_LP = ["lp_train", "lp_valid", "lp_test", "lp_triples", "names", "ign
 const ROLES_EA = ["ea_left", "ea_right", "ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test",
   "ea_ent_left", "ea_ent_right", "ea_rel_left", "ea_rel_right", "ea_attr_left", "ea_attr_right", "ea_trans_left", "names", "ignore"];
 
-let FILES = [];          // {name, size, text? | b64?, zip?}
+let SESSION_ID = null;   // 服务端流式上传会话 ID（零浏览器内存堆积、零二次上传）
+let UPLOADED_FILES = []; // [{name, size}]
+let LAST_ZIP_NAME = "";
+let UPLOADING = false;
 let INSPECT = null;
 let TASK = "auto";       // auto | lp | ea
 let ACTIVE_TASK = "lp";  // 当前用于渲染角色选项的任务
@@ -221,18 +224,11 @@ function msg(text, cls){
   box.textContent = text || "";
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-
-function b64(buf){
-  const bytes = new Uint8Array(buf);
-  let out = "", step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step){
-    out += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-  }
-  return btoa(out);
-}
-
-function payloadFiles(){
-  return FILES.map(f => f.b64 ? {name: f.name, b64: f.b64} : {name: f.name, text: f.text});
+function fmtBytes(n){
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
 }
 
 async function post(url, body){
@@ -243,46 +239,106 @@ async function post(url, body){
   return j;
 }
 
-/* ---------------- 文件读取 ---------------- */
+async function uploadOne(file, relPath){
+  const qs = new URLSearchParams({name: relPath});
+  if (SESSION_ID) qs.set("session", SESSION_ID);
+  const res = await fetch("/api/upload?" + qs.toString(), {
+    method: "POST",
+    headers: {"Content-Type": "application/octet-stream"},
+    body: file,
+  });
+  let j;
+  try { j = await res.json(); } catch (e){ throw new Error("上传响应异常（HTTP " + res.status + "）"); }
+  if (!res.ok || j.error) throw new Error(j.error || ("HTTP " + res.status));
+  SESSION_ID = j.session;
+  UPLOADED_FILES = j.files || [];
+  return j;
+}
+
+/* ---------------- 文件流式上传 ---------------- */
 const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|pdf|ipynb|py|sh|md|log|pkl|npy|npz)$/i;
-const MAX_FILE = 60 * 1024 * 1024, MAX_FILES = 60;
+const MAX_FILE = 512 * 1024 * 1024, MAX_FILES = 120;
 
 async function addFiles(list){
   const arr = Array.from(list || []);
-  if (!arr.length) return;
-  msg("正在读取文件…");
-  let skipped = [];
+  if (!arr.length || UPLOADING) return;
+  UPLOADING = true;
+  const skipped = [];
+  const queue = [];
+  const existing = new Set(UPLOADED_FILES.map(x => x.name));
   for (const item of arr){
     const f = item && item.file ? item.file : item;
     if (!f) continue;
     const path = (item && item.path) || f.webkitRelativePath || f.name;
-    if (FILES.length >= MAX_FILES){ skipped.push(f.name + "（超过 60 个）"); continue; }
     if (f.name === ".DS_Store" || f.name.startsWith("._") || IMG_RE.test(f.name)) continue;
-    if (f.size > MAX_FILE){ skipped.push(f.name + "（超过 60MB）"); continue; }
-    if (FILES.some(x => x.name === path)) continue;
-    try {
-      if (/\.zip$/i.test(f.name)){
-        FILES.push({name: path, size: f.size, b64: b64(await f.arrayBuffer()), zip: true});
-      } else {
-        FILES.push({name: path, size: f.size, text: await f.text()});
+    if (UPLOADED_FILES.length + queue.length >= MAX_FILES){ skipped.push(f.name + "（超过 120 个）"); continue; }
+    if (f.size > MAX_FILE){ skipped.push(f.name + "（超过 512MB）"); continue; }
+    if (existing.has(path)) continue;
+    existing.add(path);
+    queue.push({file: f, path});
+  }
+  let uploadedAny = false;
+  try {
+    for (let i = 0; i < queue.length; i++){
+      const {file, path} = queue[i];
+      msg(`正在流式上传 ${i + 1}/${queue.length} · ${file.name}（${fmtBytes(file.size)}）…`);
+      try {
+        await uploadOne(file, path);
+        if (/\.zip$/i.test(file.name)) LAST_ZIP_NAME = file.name;
+        uploadedAny = true;
+        renderFiles();
+      } catch (e){
+        skipped.push(file.name + "（" + e.message + "）");
       }
-    } catch (e){ skipped.push(f.name + "（读取失败）"); }
+    }
+  } finally {
+    UPLOADING = false;
   }
   renderFiles();
   if (skipped.length){ msg("已跳过：" + skipped.join("、"), "warn"); }
-  else msg("");
-  if (FILES.length) await inspect();
+  else if (!uploadedAny && !UPLOADED_FILES.length) msg("");
+  if (UPLOADED_FILES.length && SESSION_ID) await inspect(skipped.length ? ("部分文件已跳过：" + skipped.join("、")) : "");
 }
 
 function renderFiles(){
   const box = $("sel-files");
-  box.innerHTML = FILES.map((f, i) =>
-    `<span class="sf" title="${esc(f.name)}"><span>${esc(f.name.split("/").pop())}</span><button data-rm="${i}" title="移除">×</button></span>`).join("");
-  box.querySelectorAll("button[data-rm]").forEach(b => b.onclick = () => {
-    FILES.splice(+b.dataset.rm, 1);
+  const tags = UPLOADED_FILES.map(f =>
+    `<span class="sf" title="${esc(f.name)} · ${fmtBytes(f.size)}"><span>${esc(f.name.split("/").pop())} <em style="color:var(--faint);font-style:normal">${fmtBytes(f.size)}</em></span><button data-rm="${esc(f.name)}" title="移除">×</button></span>`).join("");
+  const clr = UPLOADED_FILES.length > 1 ? `<button class="lnk" id="clear-all-files" style="margin-left:4px">清空全部</button>` : "";
+  box.innerHTML = tags + clr;
+  box.querySelectorAll("button[data-rm]").forEach(b => b.onclick = async () => {
+    const nm = b.dataset.rm;
+    if (SESSION_ID){
+      try {
+        const r = await fetch("/api/session/" + encodeURIComponent(SESSION_ID) + "?name=" + encodeURIComponent(nm), {method: "DELETE"});
+        const j = await r.json();
+        UPLOADED_FILES = j.files || [];
+      } catch (e){
+        UPLOADED_FILES = UPLOADED_FILES.filter(x => x.name !== nm);
+      }
+    } else {
+      UPLOADED_FILES = UPLOADED_FILES.filter(x => x.name !== nm);
+    }
     renderFiles();
-    if (FILES.length) inspect(); else resetInspect();
+    if (UPLOADED_FILES.length && SESSION_ID) await inspect();
+    else { await clearSession(); resetInspect(); msg(""); }
   });
+  const clrBtn = $("clear-all-files");
+  if (clrBtn) clrBtn.onclick = async () => {
+    await clearSession();
+    UPLOADED_FILES = [];
+    LAST_ZIP_NAME = "";
+    renderFiles();
+    resetInspect();
+    msg("");
+  };
+}
+
+async function clearSession(){
+  if (!SESSION_ID) return;
+  const sid = SESSION_ID;
+  SESSION_ID = null;
+  try { await fetch("/api/session/" + encodeURIComponent(sid), {method: "DELETE"}); } catch (e){}
 }
 
 function resetInspect(){
@@ -292,10 +348,11 @@ function resetInspect(){
 }
 
 /* ---------------- 嗅探 ---------------- */
-async function inspect(){
+async function inspect(warnPrefix){
+  if (!SESSION_ID) return;
   msg("正在识别文件格式与任务类型…");
   try {
-    const r = await post("/api/inspect", {files: payloadFiles()});
+    const r = await post("/api/inspect", {session: SESSION_ID});
     INSPECT = r;
     ACTIVE_TASK = r.task || "lp";
     if (TASK === "auto") ACTIVE_TASK = r.task || "lp";
@@ -303,9 +360,10 @@ async function inspect(){
     for (const f of r.files){
       ROLE_SEL[f.name] = TASK === "auto" ? f.role : (TASK === "ea" ? f.role_ea : f.role_lp);
     }
-    if (TASK === "auto") TASK = "auto";
     renderStep2();
-    if (r.notes && r.notes.length) msg(r.notes.join(" "), "ok");
+    const noteText = (r.notes && r.notes.length) ? r.notes.join(" ") : "";
+    if (warnPrefix) msg(warnPrefix + (noteText ? " · " + noteText : ""), "warn");
+    else if (noteText) msg(noteText, "ok");
     else msg("");
     setTimeout(() => $("step2").scrollIntoView({behavior: "smooth", block: "start"}), 60);
   } catch (e){
@@ -315,10 +373,9 @@ async function inspect(){
 }
 
 function guessName(){
-  const z = FILES.find(f => f.zip);
-  if (z) return z.name.split("/").pop().replace(/\.zip$/i, "");
-  if (FILES.length === 1) return FILES[0].name.split("/").pop().replace(/\.[^.]+$/, "");
-  const withPath = FILES.filter(f => f.name.includes("/"));
+  if (LAST_ZIP_NAME) return LAST_ZIP_NAME.split("/").pop().replace(/\.zip$/i, "");
+  if (UPLOADED_FILES.length === 1) return UPLOADED_FILES[0].name.split("/").pop().replace(/\.[^.]+$/, "");
+  const withPath = UPLOADED_FILES.filter(f => f.name.includes("/"));
   if (withPath.length){
     const first = withPath[0].name.split("/")[0];
     if (withPath.every(f => f.name.split("/")[0] === first)) return first;
@@ -432,16 +489,16 @@ $("task-seg").querySelectorAll("button").forEach(b => {
 });
 
 $("run").onclick = async () => {
-  if (!INSPECT) return;
+  if (!INSPECT || !SESSION_ID) return;
   const btn = $("run");
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "分析中…（统计 / 社区 / 子图）";
-  $("run-note").textContent = "数据量较大时需要几秒到十几秒，请不要关闭页面。";
+  $("run-note").textContent = "百万级数据集通常需要 3–10 秒，请不要关闭页面。";
   try {
     const dsName = ($("ds-name") && $("ds-name").value.trim()) || guessName();
     const r = await post("/api/analyze", {
-      files: payloadFiles(),
+      session: SESSION_ID,
       mapping: ROLE_SEL,
       task: TASK === "auto" ? null : TASK,
       dataset_name: dsName
