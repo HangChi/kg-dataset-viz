@@ -251,7 +251,7 @@ def induced_train_edges(S_ids):
                 edges.append((hu, rels[int(out_rel[k])], ents[v]))
     return edges
 
-def build_sub(seed_idx, max_nodes=62):
+def build_sub(seed_idx, max_nodes=150):
     S = {seed_idx}
     byrel = collections.defaultdict(list)
     for r, o, d in nbrs_i(seed_idx):
@@ -260,30 +260,41 @@ def build_sub(seed_idx, max_nodes=62):
     l1 = []
     for r, lst in byrel.items():
         lst = sorted(set(lst), key=lambda x: (-int(deg_arr[x]), x))
-        l1 += lst[:4]
-    l1 = sorted(set(l1), key=lambda x: (-int(deg_arr[x]), x))[:16]
+        l1 += lst[:8]
+    l1 = sorted(set(l1), key=lambda x: (-int(deg_arr[x]), x))[:32]
     for o in l1:
         S.add(o)
-    # 2 跳：被多少个已选节点连到，优先高连接且非悬挂
-    cand = collections.Counter()
-    for o in l1:
-        for r, x, d in nbrs_i(o):
-            if x not in S and x != seed_idx and int(deg_arr[x]) <= HUB_CAP:
-                cand[x] += 1
-    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg_arr[kv[0]]), kv[0]))[:max_nodes - len(S)]]
-    for x in l2:
-        S.add(x)
     hop = {ents[seed_idx]: 0}
     for o in l1:
         hop.setdefault(ents[o], 1)
-    for x in l2:
-        hop.setdefault(ents[x], 2)
+
+    # 2 跳起逐层扩展（对树状稀疏图如 WN18RR / WN18 自动延展至 3–4 跳以达到目标规模）
+    frontier = list(l1)
+    depth = 2
+    while len(S) < max_nodes and frontier and depth <= 4:
+        cand = collections.Counter()
+        for o in frontier:
+            for r, x, d in nbrs_i(o):
+                if x not in S and x != seed_idx and int(deg_arr[x]) <= HUB_CAP:
+                    cand[x] += 1
+        if not cand:
+            break
+        need = max_nodes - len(S)
+        nxt = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg_arr[kv[0]]), kv[0]))[:need]]
+        for x in nxt:
+            S.add(x)
+            hop.setdefault(ents[x], min(depth, 3))
+        frontier = nxt
+        depth += 1
+
     edges = induced_train_edges(S)
     return S, {ents[u] for u in S}, hop, edges
 
-sub_ids, sub_set, hop, sel_edges = build_sub(seed_i, CFG.get("max_nodes", 62))
+sub_ids, sub_set, hop, sel_edges = build_sub(seed_i, CFG.get("max_nodes", 150))
 
-def merge_parallel_edges(triples_list, gloss_fn):
+MAX_DISPLAY_LINKS = 680
+
+def merge_parallel_edges(triples_list, gloss_fn, priority_ents=None, max_links=MAX_DISPLAY_LINKS):
     grouped = collections.OrderedDict()
     for h, r, t in triples_list:
         if h == t:
@@ -301,6 +312,14 @@ def merge_parallel_edges(triples_list, gloss_fn):
         h0, r0, t0 = uniq[0]
         rels_out = [{"r": gloss_fn(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
         merged.append((h0, r0, t0, rels_out))
+    if max_links and len(merged) > max_links:
+        pri = priority_ents or set()
+        merged.sort(key=lambda x: (
+            -((1 if x[0] in pri else 0) + (1 if x[2] in pri else 0)),
+            -len(x[3]),
+            x[0], x[2],
+        ))
+        merged = merged[:max_links]
     return merged
 
 def collect_eval_links(S_ids, nidx_map, gloss_fn, limit=80):
@@ -325,7 +344,7 @@ def collect_eval_links(S_ids, nidx_map, gloss_fn, limit=80):
                     return out
     return out
 
-merged_edges = merge_parallel_edges(sel_edges, gloss)
+merged_edges = merge_parallel_edges(sel_edges, gloss, priority_ents={seed})
 SG = nx.Graph(); SG.add_nodes_from(sub_set)
 for h, r, t, _ in merged_edges:
     SG.add_edge(h, t)
@@ -333,7 +352,7 @@ comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key
 comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
 
 if CFG.get("special") == "nolan":
-    # FB15k / FB15k-237：「诺兰电影子图」，便于两页对照看逆向关系带来的边数差异
+    # FB15k / FB15k-237：「诺兰电影子图 + 关联扩展」，规模扩展至 ~150 节点便于看清多社区协作网络
     R_DIRECT = "/film/director/film"
     R_ACTOR = "/film/actor/film./film/performance/film"
     R_GENRE = "/film/film/genre"
@@ -342,7 +361,7 @@ if CFG.get("special") == "nolan":
     R_WRITER = "/film/film/written_by"
     R_AWARD = "/award/award_winning_work/awards_won./award/award_honor/award"
     TYPES = {"导演": "#111827", "电影": "#1d4ed8", "演员": "#0f766e", "类型": "#7c3aed",
-             "国家": "#be185d", "主创": "#64748b", "奖项": "#d97706"}
+             "国家": "#be185d", "主创": "#64748b", "奖项": "#d97706", "关联扩展": "#0284c7"}
     seed = "/m/0184dt"
     seed_i = eidx[seed]
     def _out_of(ui):
@@ -361,15 +380,29 @@ if CFG.get("special") == "nolan":
             if r == R_GENRE: e_type.setdefault(t, "类型"); sel.append((f, r, t))
             elif r == R_COUNTRY: e_type.setdefault(t, "国家"); sel.append((f, r, t))
             elif r in (R_MUSIC, R_WRITER): e_type.setdefault(t, "主创"); sel.append((f, r, t))
-        for a in sorted([t for r, t in f_out if r == R_AWARD and t not in e_type], key=lambda x: -int(deg_arr[eidx[x]]))[:2]:
+        for a in sorted([t for r, t in f_out if r == R_AWARD and t not in e_type], key=lambda x: -int(deg_arr[eidx[x]]))[:4]:
             e_type[a] = "奖项"; sel.append((f, R_AWARD, a))
         for r, h in _in_of(fi):
             if r == R_ACTOR: e_type[h] = "演员"; sel.append((h, r, f))
+    # 向外扩 1 跳关联实体（优先与多位诺兰电影演员/主创共同相连的作品或人物，避开巨型枢纽）
+    target_nolan = CFG.get("max_nodes", 150)
+    if len(e_type) < target_nolan:
+        cand_ext = collections.Counter()
+        core_actors = [e for e, t in e_type.items() if t in ("电影", "演员", "主创", "导演")]
+        for e in core_actors:
+            ui = eidx[e]
+            for r, o, _ in nbrs_i(ui):
+                oe = ents[o]
+                if oe not in e_type and int(deg_arr[o]) <= HUB_CAP:
+                    cand_ext[oe] += 1
+        need = target_nolan - len(e_type)
+        for oe, _ in sorted(cand_ext.items(), key=lambda kv: (-kv[1], -int(deg_arr[eidx[kv[0]]]), kv[0]))[:need]:
+            e_type[oe] = "关联扩展"
     sub_set = set(e_type)
     sub_ids = {eidx[e] for e in sub_set}
-    # 同时保留子图内节点间的全部平行/逆向边，悬停与详情可完整查看
+    # 保留子图内节点间平行/逆向边（以诺兰及执导电影为优先做边预算保护，防止超稠密卡顿）
     extra = induced_train_edges(sub_ids)
-    merged_edges = merge_parallel_edges(sel + extra, lambda r: CFG["gloss"].get(r, rshort(r)))
+    merged_edges = merge_parallel_edges(sel + extra, lambda r: CFG["gloss"].get(r, rshort(r)), priority_ents={seed, *films})
     SG = nx.Graph(); SG.add_nodes_from(sub_set)
     for h, r, t, _ in merged_edges: SG.add_edge(h, t)
     comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.2), key=len, reverse=True)
@@ -377,35 +410,39 @@ if CFG.get("special") == "nolan":
     TYPE_ORDER = list(TYPES.keys())
     node_list = sorted(sub_set, key=lambda e: (TYPE_ORDER.index(e_type[e]), -SG.degree(e), ename(e)))
     nidx = {e: i for i, e in enumerate(node_list)}
+    top_deg_lbl = set(sorted(sub_set, key=lambda e: -SG.degree(e))[:22])
     nodes = []
     for e in node_list:
         t = e_type[e]; d = SG.degree(e)
-        r = 13.0 if t == "导演" else (10.0 if t == "电影" else round(min(11.0, 4.4 + math.sqrt(d) * 1.15), 1))
-        lbl = t in ("导演", "电影", "类型", "国家", "主创")
+        r = 13.0 if t == "导演" else (10.0 if t == "电影" else round(min(10.5, 4.2 + math.sqrt(d) * 1.05), 1))
+        lbl = t in ("导演", "电影", "国家") or (e in top_deg_lbl)
         nd = {"id": e, "n": ename(e), "t": t, "c": comm_of.get(e, 0), "d": d, "g": int(deg_arr[eidx[e]]), "r": r, "lbl": lbl}
         if e in defs: nd["def"] = defs[e][1]
         nodes.append(nd)
     links = [{"s": nidx[h], "t": nidx[t], "r": CFG["gloss"].get(r, rshort(r)), "rt": r, "full": r, "rels": rs} for h, r, t, rs in merged_edges]
     eval_links = collect_eval_links(sub_ids, nidx, lambda r: CFG["gloss"].get(r, rshort(r)))
     raw_tri_cnt = sum(len(l["rels"]) for l in links)
-    graph_types = [{"name": k, "color": v} for k, v in TYPES.items()]
+    used_types = {e_type[e] for e in node_list}
+    graph_types = [{"name": k, "color": v} for k, v in TYPES.items() if k in used_types]
     comm_sizes = [len(c) for c in comms]
-    graph_desc = (f"种子实体是 <b>Christopher Nolan</b>：取他执导的 {len(films)} 部电影，再取这些电影的一跳邻域（演员 / 类型 / 国家 / 主创 / 获奖）"
-                  f"及其之间的连边，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
+    graph_desc = (f"种子实体是 <b>Christopher Nolan</b>：取他执导的 {len(films)} 部电影与一跳主创/演员/类型/奖项，再按共现关联向外扩 1 跳，"
+                  f"得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
                   f"<b>{len(comms)}</b> 个 Louvain 社区"
                   + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 else:
-    TYPE_ORDER = ["中心实体", "1 跳邻居", "2 跳邻居"]
+    TYPE_ORDER = ["中心实体", "1 跳邻居", "2 跳邻居", "3+ 跳扩展"]
+    TYPE_COLS = ["#111827", "#1d4ed8", "#0f766e", "#7c3aed"]
     def etype(e):
-        return hop.get(e, 2)
+        return min(3, hop.get(e, 2))
     node_list = sorted(sub_set, key=lambda e: (etype(e), -SG.degree(e), ename(e)))
     nidx = {e: i for i, e in enumerate(node_list)}
+    top_deg_lbl = set(sorted(sub_set, key=lambda e: -SG.degree(e))[:24])
     nodes = []
     for e in node_list:
         t = etype(e)
         d = SG.degree(e)
-        r = 13.0 if t == 0 else min(11.0, 4.2 + math.sqrt(d) * 1.45)
-        lbl = (t == 0) or (t == 1) or (d >= 4)
+        r = 13.0 if t == 0 else min(10.5, 4.0 + math.sqrt(d) * 1.35)
+        lbl = (t == 0) or (t == 1 and d >= 2) or (e in top_deg_lbl)
         nd = {"id": e, "n": ename(e), "t": TYPE_ORDER[t], "c": comm_of.get(e, 0),
               "d": d, "g": int(deg_arr[eidx[e]]), "r": round(r, 1), "lbl": lbl}
         if e in defs:
@@ -414,10 +451,12 @@ else:
     links = [{"s": nidx[h], "t": nidx[t], "r": gloss(r), "rt": r, "full": r, "rels": rs} for h, r, t, rs in merged_edges]
     eval_links = collect_eval_links(sub_ids, nidx, gloss)
     raw_tri_cnt = sum(len(l["rels"]) for l in links)
-    graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
+    max_hop_used = max((etype(e) for e in node_list), default=2)
+    graph_types = [{"name": TYPE_ORDER[i], "color": TYPE_COLS[i]} for i in range(max_hop_used + 1)]
     comm_sizes = [len(c) for c in comms]
+    hop_phrase = "并逐层延展至 3 跳" if max_hop_used >= 3 else "再向外扩一跳"
     graph_desc = (f"种子实体是 <b>{html.escape(CFG['seed_name'])}</b>：先取它的一跳邻居（按关系类型抽取、避开巨型枢纽），"
-                  f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
+                  f"{hop_phrase}，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
                   f"<b>{len(comms)}</b> 个 Louvain 社区"
                   + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 

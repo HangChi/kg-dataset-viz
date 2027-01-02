@@ -95,7 +95,7 @@ DATASETS = {
         "dir": "WN18", "paper": "Bordes et al., 2014", "family": "WordNet",
         "source": "WordNet 3.0 词义网络 · TransE 原始基准",
         "gloss": WN_GLOSS, "seed": "02084071", "seed_name": "dog（犬）",
-        "epochs": 120, "dim": 100, "max_nodes": 48, "rel_note": "WordNet 词汇关系",
+        "epochs": 120, "dim": 100, "rel_note": "WordNet 词汇关系",
         "ent_note": "同义词集 · 名称取 WordNet 首词位",
         "deg_cap": "双对数坐标下接近直线：少数高连通词义连接了大量上下位词与派生词。",
         "rel_cap": "中文为关系语义注释。WN18 把每条关系都同时存了正向与逆向（如 _hypernym / _hyponym），这一点在 WN18RR 中被修正。",

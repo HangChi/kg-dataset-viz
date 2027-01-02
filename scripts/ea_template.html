@@ -775,7 +775,7 @@ function hideTip(){ tip.style('opacity', 0); }
     addMarker('arr-hl-rev', '#b45309', 6, 'auto-start-reverse');
 
     const root = svg.append('g');
-    const zoom = d3.zoom().scaleExtent([0.5, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+    const zoom = d3.zoom().scaleExtent([0.35, 4]).on('zoom', ev => root.attr('transform', ev.transform));
     svg.call(zoom).on('dblclick.zoom', null);
     state.zoom = zoom;
 

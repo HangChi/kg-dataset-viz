@@ -14,9 +14,9 @@ OUT = os.path.join(ROOT, "out")
 random.seed(42)
 
 CFG = {
-    "zh": {"lang": "ZH-EN", "dir": "DBP15K_ZH_EN", "split_char": "\t", "seeds": [("阿尔伯特·爱因斯坦", "Albert Einstein"), ("清华大学", "Tsinghua University"), ("北京大学", "Peking University")], "max_side": 22, "cap_side": 26},
-    "ja": {"lang": "JA-EN", "dir": "DBP15K_JA_EN", "split_char": "\t", "seeds": [("フリードリヒ・ニーチェ", "Friedrich Nietzsche"), ("プラトン", "Plato"), ("日本", "Japan")], "max_side": 10, "cap_side": 12},
-    "fr": {"lang": "FR-EN", "dir": "DBP15K_FR_EN", "split_char": "\t", "seeds": [("René Descartes", "René Descartes"), ("Napoléon Ier", "Napoleon"), ("Paris", "Paris")], "max_side": 12, "cap_side": 14},
+    "zh": {"lang": "ZH-EN", "dir": "DBP15K_ZH_EN", "split_char": "\t", "seeds": [("阿尔伯特·爱因斯坦", "Albert Einstein"), ("清华大学", "Tsinghua University"), ("北京大学", "Peking University")], "max_side": 52, "cap_side": 62},
+    "ja": {"lang": "JA-EN", "dir": "DBP15K_JA_EN", "split_char": "\t", "seeds": [("フリードリヒ・ニーチェ", "Friedrich Nietzsche"), ("プラトン", "Plato"), ("日本", "Japan")], "max_side": 52, "cap_side": 62},
+    "fr": {"lang": "FR-EN", "dir": "DBP15K_FR_EN", "split_char": "\t", "seeds": [("René Descartes", "René Descartes"), ("Napoléon Ier", "Napoleon"), ("Paris", "Paris")], "max_side": 52, "cap_side": 62},
 }
 LANG = sys.argv[1]
 C = CFG[LANG]
@@ -316,7 +316,7 @@ MAX_SIDE = int(os.environ.get("EA_MAX", C.get("max_side", 22)))
 CAP_SIDE = int(os.environ.get("EA_CAP", C.get("cap_side", 26)))
 
 
-def build_side_csr(seed_raw, e2u, u2e, o_ptr, o_dst, o_rel, i_ptr, i_dst, i_rel, d_u, max_nodes=None, hub_cap=300, l1max=11):
+def build_side_csr(seed_raw, e2u, u2e, o_ptr, o_dst, o_rel, i_ptr, i_dst, i_rel, d_u, max_nodes=None, hub_cap=300, l1max=20):
     max_nodes = max_nodes or MAX_SIDE
     su = e2u[seed_raw]
     S = {su}
@@ -331,21 +331,28 @@ def build_side_csr(seed_raw, e2u, u2e, o_ptr, o_dst, o_rel, i_ptr, i_dst, i_rel,
             byrel[int(i_rel[k])].append(o)
     l1 = []
     for r_i, lst in byrel.items():
-        l1 += sorted(set(lst), key=lambda x: -int(d_u[x]))[:3]
+        l1 += sorted(set(lst), key=lambda x: -int(d_u[x]))[:5]
     l1 = sorted(set(l1), key=lambda x: -int(d_u[x]))[:l1max]
     S.update(l1)
-    cand = collections.Counter()
-    for o in l1:
-        for k in range(int(o_ptr[o]), int(o_ptr[o + 1])):
-            x = int(o_dst[k])
-            if x not in S and x != su and int(d_u[x]) <= hub_cap:
-                cand[x] += 1
-        for k in range(int(i_ptr[o]), int(i_ptr[o + 1])):
-            x = int(i_dst[k])
-            if x not in S and x != su and int(d_u[x]) <= hub_cap:
-                cand[x] += 1
-    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(d_u[kv[0]])))[: max(0, max_nodes - len(S))]]
-    S.update(l2)
+    frontier = list(l1)
+    depth = 2
+    while len(S) < max_nodes and frontier and depth <= 3:
+        cand = collections.Counter()
+        for o in frontier:
+            for k in range(int(o_ptr[o]), int(o_ptr[o + 1])):
+                x = int(o_dst[k])
+                if x not in S and x != su and int(d_u[x]) <= hub_cap:
+                    cand[x] += 1
+            for k in range(int(i_ptr[o]), int(i_ptr[o + 1])):
+                x = int(i_dst[k])
+                if x not in S and x != su and int(d_u[x]) <= hub_cap:
+                    cand[x] += 1
+        if not cand:
+            break
+        nxt = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(d_u[kv[0]])))[: max(0, max_nodes - len(S))]]
+        S.update(nxt)
+        frontier = nxt
+        depth += 1
     return {u2e[u] for u in S}
 
 
@@ -409,13 +416,13 @@ print("side subgraphs", len(S1), len(E1), len(S2), len(E2))
 ent_ = {"A": ent1, "B": ent2}
 
 
-def node(ent, side, seed, subdeg, gdeg, attrs, descs):
+def node(ent, side, seed, subdeg, gdeg, attrs, descs, lbl_set):
     d = subdeg[ent]; g = gdeg.get(ent, 0)
-    r = 13.0 if ent == seed else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1)
+    r = 13.0 if ent == seed else round(min(10.0, 3.8 + math.sqrt(d) * 1.35), 1)
     attrs_list = [[pk, val] for pk, val in attrs.get(ent, [])[:8]]
     return {"id": f"{side}{ent}", "eid": ent, "n": ent_[side].get(ent, str(ent)), "s": side,
             "d": d, "g": g, "r": r,
-            "lbl": (ent == seed) or (d >= 3),
+            "lbl": ent in lbl_set,
             "attrs": attrs_list,
             "desc": (descs.get(ent) or "")[:240]}
 
@@ -430,16 +437,18 @@ for e in S2: sd2.setdefault(e, 0)
 
 orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], ent1[x]))
 orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], ent2[x]))
+lblA = set(orderA[:12]) | {sa}
+lblB = set(orderB[:12]) | {sb}
 nodes = []
 for e in orderA:
-    nd = node(e, "A", sa, sd1, d1, at1, desc1)
+    nd = node(e, "A", sa, sd1, d1, at1, desc1, lblA)
     if e in trans: nd["alt"] = trans[e]
     nodes.append(nd)
 Aidx = {e: i for i, e in enumerate(orderA)}
 Bidx = {}
 off = len(nodes)
 for j, e in enumerate(orderB):
-    nodes.append(node(e, "B", sb, sd2, d2, at2, desc2))
+    nodes.append(node(e, "B", sb, sd2, d2, at2, desc2, lblB))
     Bidx[e] = off + j
 
 # 对齐关系（落在两侧子图内的全部对齐对）
