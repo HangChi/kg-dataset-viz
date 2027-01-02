@@ -132,7 +132,7 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .graph-card{padding:0; overflow:hidden}
 .graph-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:14px 18px; border-bottom:1px solid var(--line)}
 .search-wrap{position:relative; display:flex; align-items:center}
-.search-wrap input{width:250px; padding:7px 11px; border:1px solid var(--line-2); border-radius:9px; background:#fff; font:13px inherit; color:var(--ink); outline:none; transition:border-color .15s, box-shadow .15s}
+.search-wrap input{width:210px; padding:7px 11px; border:1px solid var(--line-2); border-radius:9px; background:#fff; font:13px inherit; color:var(--ink); outline:none; transition:border-color .15s, box-shadow .15s}
 .search-wrap input:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
 .search-wrap input::placeholder{color:#a39c8f}
 .hit{font-size:11.5px; color:var(--muted); margin-left:9px; min-width:44px}
@@ -365,8 +365,10 @@ __CHIPS__
       <label class="sel">着色
         <select id="g-color"><option value="type">实体类型</option><option value="comm">Louvain 社区</option></select>
       </label>
-      <button class="btn" id="g-reset">重置视图</button>
-      <button class="btn" id="g-export-svg" style="margin-left:0">导出 SVG</button>
+      <span style="margin-left:auto;display:inline-flex;gap:8px">
+        <button class="btn" id="g-reset" style="margin-left:0">重置视图</button>
+        <button class="btn" id="g-export-svg" style="margin-left:0">导出 SVG</button>
+      </span>
     </div>
     <div class="graph-body">
       <div class="graph-stage">

@@ -325,8 +325,10 @@ footer b{color:var(--muted); font-weight:500}
       <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索两侧实体名（回车循环）…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
       <label class="chk"><input type="checkbox" id="g-show-all"> 全部姓名</label>
       <label class="chk"><input type="checkbox" id="g-show-rel"> 关系标签</label>
-      <button class="btn" id="g-reset">重置视图</button>
-      <button class="btn" id="g-export-svg" style="margin-left:0">导出 SVG</button>
+      <span style="margin-left:auto;display:inline-flex;gap:8px">
+        <button class="btn" id="g-reset" style="margin-left:0">重置视图</button>
+        <button class="btn" id="g-export-svg" style="margin-left:0">导出 SVG</button>
+      </span>
     </div>
     <div class="graph-body">
       <div class="graph-stage">
