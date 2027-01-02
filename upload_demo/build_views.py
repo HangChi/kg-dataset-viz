@@ -303,9 +303,34 @@ LP_EXPLORE_JS = """
     } catch (e){ out.textContent = '路径查询失败：' + e.message; }
   });
 
+  async function drillCommunity(ci){
+    const maxN = el('exp-max') ? el('exp-max').value : '62';
+    setMsg(`正在下钻社区 ${ci + 1} 核心实体…`);
+    try {
+      const r = await fetch('/api/community_subgraph/' + encodeURIComponent(rid) + '?comm=' + encodeURIComponent(ci) + '&max_nodes=' + encodeURIComponent(maxN));
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curSeed = j.graph.seed;
+      curGraph = j.graph;
+      window.__renderLPGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg(`已下钻至社区 ${ci + 1}（${j.graph.nodes ? j.graph.nodes.length : 0} 节点）`);
+    } catch (e){ setMsg('社区下钻失败：' + e.message); }
+  }
+
   if (window.__lpGraphState){
     window.__lpGraphState.onDetailExtra = (d, slot) => {
       if (!slot) return;
+      if (d.id && String(d.id).startsWith('__comm:')){
+        const ci = parseInt(String(d.id).slice(7), 10) || 0;
+        slot.innerHTML = `<div class="d-acts"><button data-act="drill" style="background:#1c1b19;color:#f6f2e9;border-color:#1c1b19">下钻查看该社区核心实体子图 →</button></div>`;
+        slot.querySelector('[data-act="drill"]').onclick = () => drillCommunity(ci);
+        return;
+      }
+      if (d.id && String(d.id).startsWith('__rel:')){
+        slot.innerHTML = '';
+        return;
+      }
       slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此为种子</button><button data-act="exp">展开更多邻居 (+15)</button><button data-act="src">设为路径起点</button></div>`;
       slot.querySelector('[data-act="seed"]').onclick = () => loadSeed(d.id);
       slot.querySelector('[data-act="exp"]').onclick = () => expandNode(d.id);

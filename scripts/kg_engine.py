@@ -5,6 +5,7 @@
 """
 from array import array
 import collections
+import math
 import numpy as np
 
 try:
@@ -441,3 +442,140 @@ def compute_ea_struct_sim_vec(tr1_hrt, tr2_hrt, ne1, ne2, pairs_ab):
         "ge30": round(100.0 * float((sjs >= 0.3).sum()) / n, 1),
     }
     return shist, stats
+
+
+def compute_schema_graph_vec(tr_hrt, ne, nr, i2r, rel_gloss_fn, max_rels=26, max_edges=64):
+    """向量化计算宏观关系 Schema 骨架图：Top 关系节点 + 跨实体串联(r1∘r2)/共头共现边。"""
+    if len(tr_hrt) == 0 or nr == 0 or ne == 0:
+        return {"nodes": [], "links": []}
+    r_cnt = np.bincount(tr_hrt[:, 1], minlength=nr)
+    nz = np.where(r_cnt > 0)[0]
+    if len(nz) == 0:
+        return {"nodes": [], "links": []}
+    top_r = nz[np.argsort(-r_cnt[nz], kind="stable")[:max_rels]]
+    K = len(top_r)
+    nh_all, nt_all = _unique_heads_tails_per_rel(tr_hrt, ne, nr)
+
+    r2slot = np.full(nr, -1, dtype=np.int32)
+    r2slot[top_r] = np.arange(K, dtype=np.int32)
+    slots = r2slot[tr_hrt[:, 1]]
+    m = slots >= 0
+    hs = tr_hrt[m, 0]
+    ts = tr_hrt[m, 2]
+    sl = slots[m]
+
+    # 去重 (entity, rel_slot) 二值矩阵，通过稀疏矩阵乘法在毫秒内算完 KxK 串联与共现
+    u_h = np.unique(hs.astype(np.int64) * K + sl.astype(np.int64))
+    u_t = np.unique(ts.astype(np.int64) * K + sl.astype(np.int64))
+    he, hsl = (u_h // K).astype(np.int32), (u_h % K).astype(np.int32)
+    te, tsl = (u_t // K).astype(np.int32), (u_t % K).astype(np.int32)
+
+    if coo_matrix is not None:
+        H_mat = coo_matrix((np.ones(len(he), dtype=np.float32), (he, hsl)), shape=(ne, K)).tocsr()
+        T_mat = coo_matrix((np.ones(len(te), dtype=np.float32), (te, tsl)), shape=(ne, K)).tocsr()
+        chain_mat = (T_mat.T @ H_mat).toarray().astype(np.int64)
+        cohead_mat = (H_mat.T @ H_mat).toarray().astype(np.int64)
+    else:
+        chain_mat = np.zeros((K, K), dtype=np.int64)
+        cohead_mat = np.zeros((K, K), dtype=np.int64)
+        h_sets = [set(he[hsl == j].tolist()) for j in range(K)]
+        t_sets = [set(te[tsl == j].tolist()) for j in range(K)]
+        for a in range(K):
+            for b in range(K):
+                if a != b:
+                    chain_mat[a, b] = len(t_sets[a] & h_sets[b])
+                    if a < b:
+                        cohead_mat[a, b] = len(h_sets[a] & h_sets[b])
+
+    max_cnt = float(r_cnt[top_r[0]]) or 1.0
+    nodes = []
+    for j, ri in enumerate(top_r.tolist()):
+        cnt = int(r_cnt[ri])
+        nh_v, nt_v = int(nh_all[ri]), int(nt_all[ri])
+        avg_t = cnt / max(1, nh_v)
+        avg_h = cnt / max(1, nt_v)
+        card = ("1-1" if avg_t < 1.5 else "1-N") if avg_h < 1.5 else ("N-1" if avg_t < 1.5 else "N-N")
+        rad = round(6.5 + 11.5 * math.sqrt(cnt / max_cnt), 1)
+        nodes.append({
+            "id": i2r[ri], "n": rel_gloss_fn(i2r[ri]), "cnt": cnt,
+            "nh": nh_v, "nt": nt_v, "card": card, "r": rad,
+        })
+
+    # 优先抽取高重叠的串联组合边 r_a -> r_b（尾接头的共同实体），不足时用共头共现边补足
+    chain_cands = []
+    for a in range(K):
+        for b in range(K):
+            if a == b:
+                continue
+            w = int(chain_mat[a, b])
+            if w < 2:
+                continue
+            denom = max(1, min(nodes[a]["nt"], nodes[b]["nh"]))
+            ratio = w / denom
+            if ratio >= 0.08 or w >= 20:
+                chain_cands.append((ratio * math.log1p(w), w, round(100 * ratio, 1), a, b))
+    chain_cands.sort(key=lambda x: (-x[0], -x[1]))
+
+    links = []
+    used_pairs = set()
+    for _, w, pct, a, b in chain_cands[:max_edges]:
+        links.append({"s": a, "t": b, "kind": "chain", "w": w, "pct": pct, "label": f"串联 {w:,} 实体"})
+        used_pairs.add((min(a, b), max(a, b)))
+
+    if len(links) < min(max_edges // 2, K * 2):
+        co_cands = []
+        for a in range(K):
+            for b in range(a + 1, K):
+                if (a, b) in used_pairs:
+                    continue
+                w = int(cohead_mat[a, b])
+                if w < 2:
+                    continue
+                denom = max(1, min(nodes[a]["nh"], nodes[b]["nh"]))
+                ratio = w / denom
+                if ratio >= 0.12 or w >= 25:
+                    co_cands.append((ratio * math.log1p(w), w, round(100 * ratio, 1), a, b))
+        co_cands.sort(key=lambda x: (-x[0], -x[1]))
+        for _, w, pct, a, b in co_cands[: max_edges - len(links)]:
+            links.append({"s": a, "t": b, "kind": "cohead", "w": w, "pct": pct, "label": f"共头 {w:,} 实体"})
+
+    return {"nodes": nodes, "links": links}
+
+
+def compute_comm_supergraph_vec(tr_hrt, comm_idx_arr, comm_sizes, comm_names, topn, i2r, rel_gloss_fn, deg_arr, i2e):
+    """向量化计算 Louvain 社区超图（社区节点规模、内部边、主关系与跨社区边权重）。"""
+    if topn <= 0 or len(tr_hrt) == 0:
+        return {"nodes": [], "links": []}
+    ca = comm_idx_arr[tr_hrt[:, 0]]
+    cb = comm_idx_arr[tr_hrt[:, 2]]
+    valid = (ca >= 0) & (ca < topn) & (cb >= 0) & (cb < topn)
+    intra = np.bincount(ca[valid & (ca == cb)], minlength=topn) if valid.any() else np.zeros(topn, dtype=np.int64)
+
+    # 每个社区的代表性主关系 & 核心枢纽种子
+    nodes = []
+    max_sz = max(1, max(comm_sizes[:topn])) if comm_sizes else 1
+    for ci in range(topn):
+        m_ci = (ca == ci) | (cb == ci)
+        top_rel = ""
+        if m_ci.any() and len(i2r):
+            rc = np.bincount(tr_hrt[m_ci, 1], minlength=len(i2r))
+            top_rel = rel_gloss_fn(i2r[int(np.argmax(rc))])
+        mem = np.where(comm_idx_arr == ci)[0]
+        seed_id = i2e[int(mem[int(np.argmax(deg_arr[mem]))])] if len(mem) else ""
+        sz = int(comm_sizes[ci]) if ci < len(comm_sizes) else int(len(mem))
+        nodes.append({
+            "ci": ci, "n": f"社区 {ci + 1}", "name": comm_names.get(ci, f"社区 {ci + 1}"),
+            "size": sz, "intra": int(intra[ci]), "top_rel": top_rel, "seed": seed_id,
+            "r": round(11.0 + 16.0 * math.sqrt(sz / max_sz), 1),
+        })
+
+    cross_m = valid & (ca != cb)
+    links = []
+    if cross_m.any():
+        u = np.minimum(ca[cross_m], cb[cross_m]).astype(np.int64)
+        v = np.maximum(ca[cross_m], cb[cross_m]).astype(np.int64)
+        uk, uc = np.unique(u * topn + v, return_counts=True)
+        ord_c = np.argsort(-uc)
+        for k_val, cnt in zip(uk[ord_c].tolist(), uc[ord_c].tolist()):
+            links.append({"s": int(k_val // topn), "t": int(k_val % topn), "w": int(cnt)})
+    return {"nodes": nodes, "links": links}

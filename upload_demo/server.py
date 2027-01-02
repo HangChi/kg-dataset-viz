@@ -480,6 +480,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     g = A.build_ea_subgraph_from_index(idx, seed, side=qget("side", "A"), max_side=qget("max_side", "18"))
                 return self.send_json({"graph": g})
+            if path.startswith("/api/community_subgraph/"):
+                rid = path[len("/api/community_subgraph/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index") or entry["index"]["task"] != "lp":
+                    return self.send_json({"error": "仅支持链路预测结果的社区下钻"}, 404)
+                g = A.build_community_subgraph(entry["index"], qget("comm", "0"), max_nodes=qget("max_nodes", "62"))
+                return self.send_json({"graph": g})
             if path.startswith("/api/path/"):
                 rid = path[len("/api/path/"):]
                 entry = get_entry(rid)

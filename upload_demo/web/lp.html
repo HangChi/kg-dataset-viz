@@ -130,6 +130,10 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 
 /* ---------- graph ---------- */
 .graph-card{padding:0; overflow:hidden}
+.macro-tabs{display:inline-flex; align-items:center; gap:6px; margin-bottom:10px; flex-wrap:wrap}
+.macro-tabs button{font:12.5px inherit; padding:5px 13px; border-radius:99px; border:1px solid var(--line-2); background:#fffdf8; color:#4d4840; cursor:pointer; transition:all .15s}
+.macro-tabs button:hover{background:#f3ede0; border-color:#c9bfa9}
+.macro-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9; font-weight:500}
 .graph-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:14px 18px; border-bottom:1px solid var(--line)}
 .search-wrap{position:relative; display:flex; align-items:center}
 .search-wrap input{width:210px; padding:7px 11px; border:1px solid var(--line-2); border-radius:9px; background:#fff; font:13px inherit; color:var(--ink); outline:none; transition:border-color .15s, box-shadow .15s}
@@ -356,6 +360,11 @@ footer b{color:var(--muted); font-weight:500}
 <section class="sec" id="sec-graph">
   <div class="sec-head"><span class="sec-no">03</span><h2 id="graph-title"></h2><span class="sec-sub">Subgraph</span></div>
   <p class="sec-desc" id="graph-desc">—</p>
+  <div class="macro-tabs" id="g-mode-tabs" style="display:none">
+    <button class="on" data-mode="entity">局部实体子图</button>
+    <button data-mode="schema" id="tab-schema" style="display:none">关系 Schema 骨架图</button>
+    <button data-mode="comm" id="tab-comm" style="display:none">社区超图（宏观下钻）</button>
+  </div>
 
   <div class="card graph-card">
     <div class="exp-bar" id="lp-exp-bar">
@@ -1086,9 +1095,83 @@ function hideTip(){ tip.style('opacity', 0); }
     });
   }
 
+  let lastEntityGraph = B.graph;
+  let curMode = 'entity';
+
+  function schemaToGraph(SG){
+    const CARD_COLS = {'1-1': '#0f766e', '1-N': '#1d4ed8', 'N-1': '#7c3aed', 'N-N': '#c2410c'};
+    const nodes = (SG.nodes || []).map((n, i) => ({
+      id: '__rel:' + n.id, n: n.n, t: n.card || 'N-N', c: i % 8, d: 0, g: n.cnt, r: n.r || 10, lbl: true,
+      def: `原始关系：${n.id} · 三元组 ${fmt(n.cnt)} 条 · 去重头 ${fmt(n.nh)} / 去重尾 ${fmt(n.nt)} · 基数 ${n.card}`
+    }));
+    const links = (SG.links || []).map(l => ({
+      s: l.s, t: l.t, r: l.label || (l.kind === 'chain' ? '串联' : '共头'),
+      rt: l.kind, full: `${l.kind === 'chain' ? '组合串联 r1∘r2' : '同主语共现'}：${l.label}（重叠 ${l.pct || 0}%）`,
+      rels: [{r: l.label || l.kind, full: `${l.kind === 'chain' ? '串联' : '共头'} ${l.w} 实体（${l.pct || 0}%）`, dir: 1}]
+    }));
+    links.forEach(l => { if (nodes[l.s]) nodes[l.s].d++; if (nodes[l.t]) nodes[l.t].d++; });
+    return {
+      nodes, links, eval_links: [], seed_name: '关系 Schema 骨架',
+      desc: `宏观关系骨架图：展示全图 Top <b>${nodes.length}</b> 种关系（节点大小按三元组数，颜色按基数类型），共 <b>${links.length}</b> 条串联组合（r₁ ∘ r₂）/ 同主语共现边，用来在百万实体中一眼看清全图语义结构。`,
+      types: Object.entries(CARD_COLS).map(([name, color]) => ({name, color})),
+      n_comms: 1, comm_sizes: [nodes.length],
+    };
+  }
+
+  function commToGraph(CG){
+    const nodes = (CG.nodes || []).map(n => ({
+      id: '__comm:' + n.ci, n: `${n.n} · ${n.name.slice(0, 18)}`, t: n.n, c: n.ci, d: 0, g: n.size, r: n.r || 16, lbl: true,
+      def: `社区规模 ${fmt(n.size)} 个实体 · 社区内部边 ${fmt(n.intra)} 条` + (n.top_rel ? ` · 代表关系：${n.top_rel}` : '') + ` · 代表实体：${n.name}`
+    }));
+    const links = (CG.links || []).map(l => ({
+      s: l.s, t: l.t, r: `跨社区 ${fmt(l.w)} 边`, rt: 'cross',
+      full: `两个社区间跨社区三元组：${fmt(l.w)} 条`,
+      rels: [{r: `跨社区 ${fmt(l.w)} 边`, full: `跨社区三元组 ${fmt(l.w)} 条`, dir: 1}]
+    }));
+    links.forEach(l => { if (nodes[l.s]) nodes[l.s].d++; if (nodes[l.t]) nodes[l.t].d++; });
+    return {
+      nodes, links, eval_links: [], seed_name: 'Louvain 社区超图',
+      desc: `宏观社区超图：将全图 Top <b>${nodes.length}</b> 个 Louvain 社区聚合为超节点，共 <b>${links.length}</b> 条跨社区连边；点击任意社区节点可查看规模与代表关系（上传模式支持一键下钻到该社区核心实体子图）。`,
+      types: nodes.map(n => ({name: n.t, color: COMM_COLS[n.c % COMM_COLS.length]})),
+      n_comms: nodes.length, comm_sizes: nodes.map(n => n.g),
+    };
+  }
+
+  function setMode(mode){
+    curMode = mode;
+    const tabs = el('g-mode-tabs');
+    if (tabs) tabs.querySelectorAll('button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+    if (mode === 'schema' && B.schema_graph && B.schema_graph.nodes && B.schema_graph.nodes.length){
+      renderGraph(schemaToGraph(B.schema_graph));
+    } else if (mode === 'comm' && B.comm_graph && B.comm_graph.nodes && B.comm_graph.nodes.length){
+      renderGraph(commToGraph(B.comm_graph));
+    } else {
+      renderGraph(lastEntityGraph);
+    }
+  }
+
+  (function initMacroTabs(){
+    const hasSchema = B.schema_graph && B.schema_graph.nodes && B.schema_graph.nodes.length >= 2;
+    const hasComm = B.comm_graph && B.comm_graph.nodes && B.comm_graph.nodes.length >= 2;
+    if (!hasSchema && !hasComm) return;
+    const tabs = el('g-mode-tabs');
+    if (!tabs) return;
+    tabs.style.display = '';
+    if (hasSchema && el('tab-schema')) el('tab-schema').style.display = '';
+    if (hasComm && el('tab-comm')) el('tab-comm').style.display = '';
+    tabs.querySelectorAll('button[data-mode]').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+  })();
+
   bindToolbar();
   renderGraph(B.graph);
-  window.__renderLPGraph = renderGraph;
+  window.__renderLPGraph = G => {
+    lastEntityGraph = G;
+    curMode = 'entity';
+    const tabs = el('g-mode-tabs');
+    if (tabs) tabs.querySelectorAll('button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === 'entity'));
+    renderGraph(G);
+  };
+  window.__setGraphMode = setMode;
   window.__lpGraphState = state;
 })();
 
@@ -1409,9 +1492,34 @@ function hideTip(){ tip.style('opacity', 0); }
     } catch (e){ out.textContent = '路径查询失败：' + e.message; }
   });
 
+  async function drillCommunity(ci){
+    const maxN = el('exp-max') ? el('exp-max').value : '62';
+    setMsg(`正在下钻社区 ${ci + 1} 核心实体…`);
+    try {
+      const r = await fetch('/api/community_subgraph/' + encodeURIComponent(rid) + '?comm=' + encodeURIComponent(ci) + '&max_nodes=' + encodeURIComponent(maxN));
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curSeed = j.graph.seed;
+      curGraph = j.graph;
+      window.__renderLPGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg(`已下钻至社区 ${ci + 1}（${j.graph.nodes ? j.graph.nodes.length : 0} 节点）`);
+    } catch (e){ setMsg('社区下钻失败：' + e.message); }
+  }
+
   if (window.__lpGraphState){
     window.__lpGraphState.onDetailExtra = (d, slot) => {
       if (!slot) return;
+      if (d.id && String(d.id).startsWith('__comm:')){
+        const ci = parseInt(String(d.id).slice(7), 10) || 0;
+        slot.innerHTML = `<div class="d-acts"><button data-act="drill" style="background:#1c1b19;color:#f6f2e9;border-color:#1c1b19">下钻查看该社区核心实体子图 →</button></div>`;
+        slot.querySelector('[data-act="drill"]').onclick = () => drillCommunity(ci);
+        return;
+      }
+      if (d.id && String(d.id).startsWith('__rel:')){
+        slot.innerHTML = '';
+        return;
+      }
       slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此为种子</button><button data-act="exp">展开更多邻居 (+15)</button><button data-act="src">设为路径起点</button></div>`;
       slot.querySelector('[data-act="seed"]').onclick = () => loadSeed(d.id);
       slot.querySelector('[data-act="exp"]').onclick = () => expandNode(d.id);

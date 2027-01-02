@@ -20,8 +20,10 @@ from kg_engine import (  # noqa: E402
     build_csr,
     compute_cardinality,
     compute_ccdf,
+    compute_comm_supergraph_vec,
     compute_ea_struct_sim_vec,
     compute_lp_diagnostics_vec,
+    compute_schema_graph_vec,
     connected_components_sizes,
     count_duplicates,
     dedup_undirected_edges,
@@ -1205,6 +1207,11 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         "comms": [{"id": i, "name": comm_names.get(i, f"社区 {i + 1}"), "size": len(full_comms[i])} for i in range(TOPN)],
         "dim": "hub-PCA", "per": PER, "rest": REST, "topn": TOPN, "note": partial_note,
     }
+    # 宏观骨架图：关系 Schema 共现/串联图 + Louvain 社区超图
+    schema_graph = compute_schema_graph_vec(TR, NE, NR, i2r, _short_rel, max_rels=26, max_edges=64)
+    comm_graph = compute_comm_supergraph_vec(
+        TR, comm_idx, [len(c) for c in full_comms[:TOPN]], comm_names, TOPN, i2r, _short_rel, train_deg, i2e
+    )
 
     named = sum(1 for u in range(NE) if names_list[u] != i2e[u]) if has_auto_names else 0
     ent_note = (f"从 RDF URI 自动提取 {named:,} 个可读名" if (has_nt_lp and not names and named) else
@@ -1251,6 +1258,8 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
                    "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_unseen,
                    "bad_rows": bad_rows},
         "diagnostics": diagnostics,
+        "schema_graph": schema_graph,
+        "comm_graph": comm_graph,
         "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names_list[seed_u],
                   "desc": graph_desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": comm_sizes},
     }
@@ -1265,6 +1274,8 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         "has_names": has_auto_names,
         "deg": deg_arr,
         "ents_by_deg": ents_by_deg,
+        "comm_idx": comm_idx,
+        "comm_names": comm_names,
         "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel,
         "in_ptr": in_ptr, "in_dst": in_dst, "in_rel": in_rel,
         "eval_ptr": eval_ptr, "eval_dst": eval_dst, "eval_rel": eval_rel, "eval_sp": eval_sp,
@@ -2319,6 +2330,58 @@ def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
 
     return _pack_lp_subgraph(index, S, hop_map, seed_u,
                              f"动态子图（以 <b>{html.escape(names[seed_u])}</b> 为种子，{hops} 跳邻域，上限 {max_nodes} 节点）")
+
+
+def build_community_subgraph(index, comm_id, max_nodes=62):
+    """按 Louvain 社区 ID 下钻抽取该社区核心实体子图。"""
+    comm_idx = index.get("comm_idx")
+    if comm_idx is None:
+        raise AnalyzeError("当前结果不包含社区索引。")
+    ci = int(comm_id)
+    mem = np.where(comm_idx == ci)[0]
+    if len(mem) == 0:
+        raise AnalyzeError(f"未找到社区 {ci + 1} 的实体。")
+    deg = index["deg"]
+    names = index["names"]
+    max_nodes = max(12, min(300, int(max_nodes or 62)))
+    out_ptr, out_dst = index["out_ptr"], index["out_dst"]
+    in_ptr, in_dst = index["in_ptr"], index["in_dst"]
+
+    # 按度数挑选核心成员，并从核心枢纽做社区内 BFS 补齐以保证连通性
+    ord_m = mem[np.argsort(-deg[mem])]
+    seed_u = int(ord_m[0])
+    S = {seed_u}
+    q = collections.deque([seed_u])
+    while q and len(S) < max_nodes:
+        u = q.popleft()
+        nbrs = []
+        for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+            v = int(out_dst[k])
+            if int(comm_idx[v]) == ci and v not in S:
+                nbrs.append(v)
+        for k in range(int(in_ptr[u]), int(in_ptr[u + 1])):
+            v = int(in_dst[k])
+            if int(comm_idx[v]) == ci and v not in S:
+                nbrs.append(v)
+        nbrs = sorted(set(nbrs), key=lambda x: -int(deg[x]))[: max(8, max_nodes // 4)]
+        for v in nbrs:
+            S.add(v)
+            q.append(v)
+            if len(S) >= max_nodes:
+                break
+    # 若连通扩展未满上限，补该社区其余高度数节点
+    if len(S) < max_nodes:
+        for u in ord_m.tolist():
+            if u not in S:
+                S.add(u)
+                if len(S) >= max_nodes:
+                    break
+    type_map = {u: (0 if u == seed_u else 1) for u in S}
+    cname = (index.get("comm_names") or {}).get(ci, f"社区 {ci + 1}")
+    return _pack_lp_subgraph(
+        index, S, type_map, seed_u,
+        f"社区下钻：<b>社区 {ci + 1}（{html.escape(cname)}）</b>核心子图（共 {len(mem):,} 个社区实体，展示前 {len(S)} 个）",
+    )
 
 
 def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_types=None):
