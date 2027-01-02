@@ -55,6 +55,34 @@ def build_csr(hrt: np.ndarray, ne: int):
     return out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel
 
 
+def build_csr_with_ts(hrt: np.ndarray, ts_arr: np.ndarray, ne: int):
+    """构建带时间戳对齐的出边/入边 CSR 索引（供时序知识图谱时间切片使用）。"""
+    if len(hrt) == 0:
+        empty_ptr = np.zeros(ne + 1, dtype=np.int64)
+        empty_i32 = np.empty(0, dtype=np.int32)
+        empty_i64 = np.empty(0, dtype=np.int64)
+        return empty_ptr, empty_i32, empty_i32, empty_i64, empty_ptr.copy(), empty_i32, empty_i32, empty_i64
+    h, r, t = hrt[:, 0], hrt[:, 1], hrt[:, 2]
+    out_cnt = np.bincount(h, minlength=ne)
+    out_ptr = np.empty(ne + 1, dtype=np.int64)
+    out_ptr[0] = 0
+    np.cumsum(out_cnt, out=out_ptr[1:])
+    o_ord = np.argsort(h, kind="quicksort")
+    out_dst = np.ascontiguousarray(t[o_ord], dtype=np.int32)
+    out_rel = np.ascontiguousarray(r[o_ord], dtype=np.int32)
+    out_ts = np.ascontiguousarray(ts_arr[o_ord], dtype=np.int64)
+
+    in_cnt = np.bincount(t, minlength=ne)
+    in_ptr = np.empty(ne + 1, dtype=np.int64)
+    in_ptr[0] = 0
+    np.cumsum(in_cnt, out=in_ptr[1:])
+    i_ord = np.argsort(t, kind="quicksort")
+    in_dst = np.ascontiguousarray(h[i_ord], dtype=np.int32)
+    in_rel = np.ascontiguousarray(r[i_ord], dtype=np.int32)
+    in_ts = np.ascontiguousarray(ts_arr[i_ord], dtype=np.int64)
+    return out_ptr, out_dst, out_rel, out_ts, in_ptr, in_dst, in_rel, in_ts
+
+
 def build_undirected_nbr_csr(hrt: np.ndarray, ne: int):
     """构建无向去重邻接 CSR（过滤自环），供 EA 结构同构度等快速集合运算使用。"""
     if len(hrt) == 0 or ne == 0:

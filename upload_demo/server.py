@@ -476,7 +476,10 @@ class Handler(BaseHTTPRequestHandler):
                 idx = entry["index"]
                 seed = qget("seed", "")
                 if idx["task"] == "lp":
-                    g = A.build_lp_subgraph_from_index(idx, seed, hops=qget("hops", "2"), max_nodes=qget("max_nodes", "62"))
+                    g = A.build_lp_subgraph_from_index(
+                        idx, seed, hops=qget("hops", "2"), max_nodes=qget("max_nodes", "62"),
+                        t_min=qget("t_min", "") or None, t_max=qget("t_max", "") or None,
+                    )
                 else:
                     g = A.build_ea_subgraph_from_index(idx, seed, side=qget("side", "A"), max_side=qget("max_side", "18"))
                 return self.send_json({"graph": g})

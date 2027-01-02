@@ -6,7 +6,7 @@
   analyze(files, mapping, task)   -> 与现有页面模板兼容的结果 JSON
 """
 from array import array
-import gzip, os, re, io, csv, sys, html, json, math, base64, zipfile, random, contextlib, collections, urllib.parse, unicodedata
+import datetime, gzip, os, re, io, csv, sys, html, json, math, base64, zipfile, random, contextlib, collections, urllib.parse, unicodedata
 
 import numpy as np
 import networkx as nx
@@ -18,6 +18,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from kg_engine import (  # noqa: E402
     build_csr,
+    build_csr_with_ts,
     compute_cardinality,
     compute_ccdf,
     compute_comm_supergraph_vec,
@@ -297,8 +298,40 @@ def split_fields(line, sep):
     return [p.strip() for p in line.split(sep)]
 
 
+TS_DATE_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?(?:[T\s].*)?$")
+TS_INT_RE = re.compile(r"^-?\d{1,13}$")
+
+
+def _parse_ts_value(raw):
+    """解析单个时间戳，返回 (int64_val, kind:'date'|'int') 或 (None, None)。"""
+    s = (raw or "").strip().strip('"').strip("'")
+    if not s:
+        return None, None
+    m = TS_DATE_RE.match(s)
+    if m:
+        try:
+            y = int(m.group(1))
+            mo = max(1, min(12, int(m.group(2))))
+            d = max(1, min(28 if mo == 2 else (30 if mo in (4, 6, 9, 11) else 31), int(m.group(3) or 1)))
+            return datetime.date(y, mo, d).toordinal(), "date"
+        except Exception:
+            return None, None
+    if TS_INT_RE.match(s):
+        return int(s), "int"
+    return None, None
+
+
+def _fmt_ts_value(val, kind):
+    if kind == "date":
+        try:
+            return datetime.date.fromordinal(int(val)).isoformat()
+        except Exception:
+            return str(val)
+    return str(int(val))
+
+
 def detect_layout(f_or_text, _preloaded_lines=None):
-    """返回 {sep, sep_name, header, order, cols, n_lines}"""
+    """返回 {sep, sep_name, header, order, cols, n_lines, temporal}"""
     if _preloaded_lines is not None:
         lines = _preloaded_lines
     else:
@@ -362,11 +395,32 @@ def detect_layout(f_or_text, _preloaded_lines=None):
                 it = next((i for i, p in enumerate(first) if p in {"t", "tail", "object", "obj", "target", "dst", "o", "to", "e2", "entity2", "v"}), None)
                 if ih is not None and ir is not None and it is not None and len({ih, ir, it}) == 3:
                     order = [ih, ir, it]
+            elif mode == 4:
+                ih = next((i for i, p in enumerate(first) if p in {"h", "head", "subject", "subj", "source", "src", "s", "entity", "from", "e1", "entity1", "u"}), None)
+                ir = next((i for i, p in enumerate(first) if p in {"r", "rel", "relation", "predicate", "p", "edge", "label", "verb", "type"}), None)
+                it = next((i for i, p in enumerate(first) if p in {"t", "tail", "object", "obj", "target", "dst", "o", "to", "e2", "entity2", "v"}), None)
+                its = next((i for i, p in enumerate(first) if p in {"time", "timestamp", "ts", "date", "year", "start"}), None)
+                if ih is not None and ir is not None and it is not None and its is not None and len({ih, ir, it, its}) == 4:
+                    order = [ih, ir, it, its]
             elif mode == 2:
                 # 若列名是「target, source」这种反向的，交换
                 if first[0] in {"target", "right", "dst", "tgt", "id2", "e2", "b"} and first[1] in {"source", "left", "src", "id1", "e1", "a"}:
                     order = [1, 0]
-    return {"sep": sep, "sep_name": label, "header": header, "order": order, "cols": mode, "n_lines": len(lines)}
+    temporal = False
+    if mode == 4:
+        sample_rows = lines[1:] if header else lines
+        ts_col = order[3] if (order and len(order) == 4) else 3
+        ts_ok, ts_tot = 0, 0
+        for l_s in sample_rows[:60]:
+            ps_s = split_fields(l_s, sep)
+            if len(ps_s) == 4:
+                ts_tot += 1
+                v, _ = _parse_ts_value(ps_s[ts_col])
+                if v is not None:
+                    ts_ok += 1
+        if ts_tot > 0 and ts_ok / ts_tot >= 0.75:
+            temporal = True
+    return {"sep": sep, "sep_name": label, "header": header, "order": order, "cols": mode, "n_lines": len(lines), "temporal": temporal}
 
 
 # ------------------------------------------------------------------
@@ -493,7 +547,7 @@ def _inspect_expanded(expanded):
         layout = detect_layout(f, _preloaded_lines=head_lines)
         layouts[f["name"]] = layout
         stem, full = _stem(f["name"]), f["name"].lower()
-        kind = "attr" if layout["sep"] == "nt_attr" else _kind(stem, layout["cols"], full)
+        kind = "attr" if layout["sep"] == "nt_attr" else ("triple" if layout.get("temporal") else _kind(stem, layout["cols"], full))
         split = _hint_split(stem)
         side = 2 if "ent_ids_2" in stem or "triples_2" in stem or re.search(r"(?:^|[_\-.])2(?:$|[_\-.])", stem) else (
             1 if "ent_ids_1" in stem or "triples_1" in stem or re.search(r"(?:^|[_\-.])1(?:$|[_\-.])", stem) else None)
@@ -577,7 +631,8 @@ def _build_specs(expanded, ins, layouts, mapping):
         lay = layouts[f["name"]]
         role = (mapping or {}).get(f["name"], info["role"])
         sp = {"name": f["name"], "role": role,
-              "sep": lay["sep"], "header": lay["header"], "order": lay["order"]}
+              "sep": lay["sep"], "header": lay["header"], "order": lay["order"],
+              "temporal": bool(lay.get("temporal"))}
         if f.get("encoding"):
             sp["encoding"] = f["encoding"]
         if f.get("is_gz") is not None:
@@ -646,11 +701,13 @@ def _short_rel(r, maxlen=28):
     return seg
 
 
-def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
-    """流式解析单个三元组文件，直接编码为 int32 数组，避免千万级 Python 字符串元组内存开销。"""
+def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts, tss=None):
+    """流式解析单个三元组/时序四元组文件，直接编码为 int32(+int64 时间戳)数组。"""
     bad = 0
     sep = spec["sep"]
     order = spec.get("order")
+    is_temp = bool(spec.get("temporal"))
+    ts_kind_seen = None
     skip_header = bool(spec.get("header"))
     e_get = e2i.get
     r_get = r2i.get
@@ -679,7 +736,9 @@ def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
                 if ti is None:
                     ti = len(i2e); e2i[t] = ti; i2e.append(t)
                 hs.append(hi); rs.append(ri); ts.append(ti)
-        elif sep == "\t" and not order:
+                if tss is not None:
+                    tss.append(0)
+        elif sep == "\t" and not order and not is_temp:
             for raw in fh:
                 l = raw.rstrip("\r\n")
                 st = l.strip()
@@ -713,7 +772,10 @@ def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
                 hs.append(hi)
                 rs.append(ri)
                 ts.append(ti)
+                if tss is not None:
+                    tss.append(0)
         else:
+            expect_cols = 4 if is_temp else 3
             for raw in fh:
                 l = raw.rstrip("\r\n")
                 st = l.strip()
@@ -723,19 +785,29 @@ def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
                     skip_header = False
                     continue
                 parts = split_fields(l, sep)
-                if len(parts) != 3:
+                if len(parts) != expect_cols:
                     bad += 1
                     continue
-                if order and len(order) == 3:
+                if order and len(order) == expect_cols:
                     try:
-                        h, r, t = parts[order[0]], parts[order[1]], parts[order[2]]
+                        vals = [parts[i] for i in order]
                     except IndexError:
                         bad += 1
                         continue
                 else:
-                    h, r, t = parts[0], parts[1], parts[2]
+                    vals = parts
+                h, r, t = vals[0], vals[1], vals[2]
                 if not (h and r and t):
                     continue
+                ts_val = 0
+                if is_temp:
+                    tv, tk = _parse_ts_value(vals[3])
+                    if tv is None:
+                        bad += 1
+                        continue
+                    ts_val = tv
+                    if ts_kind_seen is None:
+                        ts_kind_seen = tk
                 hi = e_get(h)
                 if hi is None:
                     hi = len(i2e)
@@ -754,7 +826,9 @@ def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
                 hs.append(hi)
                 rs.append(ri)
                 ts.append(ti)
-    return bad
+                if tss is not None:
+                    tss.append(ts_val)
+    return bad, ts_kind_seen
 
 
 def _arrays_to_hrt(hs, rs, ts):
@@ -808,42 +882,50 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         if progress_cb:
             progress_cb(pct, stage)
     _prog(12, "流式读取并编码三元组")
+    is_temporal = any(s.get("temporal") and s["role"] in ("lp_train", "lp_valid", "lp_test", "lp_triples") for s in specs)
     e2i, i2e = {}, []
     r2i, i2r = {}, []
     bufs = {
-        "train": (array("i"), array("i"), array("i")),
-        "valid": (array("i"), array("i"), array("i")),
-        "test": (array("i"), array("i"), array("i")),
-        "unlabeled": (array("i"), array("i"), array("i")),
+        "train": (array("i"), array("i"), array("i"), array("q") if is_temporal else None),
+        "valid": (array("i"), array("i"), array("i"), array("q") if is_temporal else None),
+        "test": (array("i"), array("i"), array("i"), array("q") if is_temporal else None),
+        "unlabeled": (array("i"), array("i"), array("i"), array("q") if is_temporal else None),
     }
     names = {}
     bad_rows = 0
+    ts_kind = None
     for s in specs:
         role = s["role"]
         if role == "names":
             names.update(_load_names(s))
         elif role in ("lp_train", "lp_valid", "lp_test", "lp_triples"):
             key = "unlabeled" if role == "lp_triples" else role.split("_")[1]
-            hs, rs, ts = bufs[key]
-            bad_rows += _stream_lp_triples(s, e2i, i2e, r2i, i2r, hs, rs, ts)
+            hs, rs, ts, tss = bufs[key]
+            nb, tk = _stream_lp_triples(s, e2i, i2e, r2i, i2r, hs, rs, ts, tss=tss)
+            bad_rows += nb
+            if tk and ts_kind is None:
+                ts_kind = tk
 
     has_labeled = any(len(bufs[k][0]) > 0 for k in ("train", "valid", "test"))
     has_unlabeled = len(bufs["unlabeled"][0]) > 0
     if not (has_labeled or has_unlabeled):
-        raise AnalyzeError("没有解析到三元组：请确认文件是每行 h、r、t 三列（tab / 逗号 / 空白分隔）。")
+        raise AnalyzeError("没有解析到三元组：请确认文件是每行 h、r、t（或时序 h、r、t、ts）格式。")
 
     only_unlabeled = False
     if not has_labeled:
         bufs["train"] = bufs["unlabeled"]
-        bufs["unlabeled"] = (array("i"), array("i"), array("i"))
+        bufs["unlabeled"] = (array("i"), array("i"), array("i"), array("q") if is_temporal else None)
         only_unlabeled = True
     elif has_unlabeled and len(bufs["train"][0]) == 0:
         bufs["train"] = bufs["unlabeled"]
-        bufs["unlabeled"] = (array("i"), array("i"), array("i"))
+        bufs["unlabeled"] = (array("i"), array("i"), array("i"), array("q") if is_temporal else None)
 
-    TR = _arrays_to_hrt(*bufs["train"])
-    VA = _arrays_to_hrt(*bufs["valid"])
-    TE = _arrays_to_hrt(*bufs["test"])
+    TR = _arrays_to_hrt(*bufs["train"][:3])
+    VA = _arrays_to_hrt(*bufs["valid"][:3])
+    TE = _arrays_to_hrt(*bufs["test"][:3])
+    TR_TS = np.frombuffer(bufs["train"][3], dtype=np.int64).copy() if (is_temporal and bufs["train"][3] is not None) else None
+    VA_TS = np.frombuffer(bufs["valid"][3], dtype=np.int64).copy() if (is_temporal and bufs["valid"][3] is not None) else None
+    TE_TS = np.frombuffer(bufs["test"][3], dtype=np.int64).copy() if (is_temporal and bufs["test"][3] is not None) else None
     bufs.clear()
 
     non_empty = [a for a in (TR, VA, TE) if len(a)]
@@ -912,6 +994,51 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
 
     diagnostics = compute_lp_diagnostics_vec(TR, TE, ALL, NE, NR, i2e, i2r, _short_rel, ename)
 
+    # ---------- 时序知识图谱统计（4 列 h, r, t, timestamp） ----------
+    temporal_info = {"available": False}
+    if is_temporal and TR_TS is not None:
+        all_ts_chunks = [a for a in (TR_TS, VA_TS, TE_TS) if a is not None and len(a)]
+        if all_ts_chunks:
+            ALL_TS = np.concatenate(all_ts_chunks)
+            tmin, tmax = int(ALL_TS.min()), int(ALL_TS.max())
+            tk = ts_kind or "int"
+            n_uniq_ts = int(len(np.unique(ALL_TS)))
+            n_bins = min(24, max(1, n_uniq_ts))
+            if tmax > tmin and n_bins > 1:
+                edges = np.linspace(tmin, tmax + 1, n_bins + 1)
+                def _bin_cnt(arr):
+                    if arr is None or len(arr) == 0:
+                        return [0] * n_bins
+                    idx_b = np.clip(np.searchsorted(edges, arr, side="right") - 1, 0, n_bins - 1)
+                    return np.bincount(idx_b, minlength=n_bins).tolist()
+                b_tr, b_va, b_te = _bin_cnt(TR_TS), _bin_cnt(VA_TS), _bin_cnt(TE_TS)
+                timeline = [
+                    {"lo": int(edges[i]), "hi": int(edges[i + 1] - 1),
+                     "label": _fmt_ts_value(int(edges[i]), tk),
+                     "train": b_tr[i], "valid": b_va[i], "test": b_te[i],
+                     "total": b_tr[i] + b_va[i] + b_te[i]}
+                    for i in range(n_bins)
+                ]
+            else:
+                timeline = [{"lo": tmin, "hi": tmax, "label": _fmt_ts_value(tmin, tk),
+                             "train": len(TR_TS), "valid": len(VA_TS) if VA_TS is not None else 0,
+                             "test": len(TE_TS) if TE_TS is not None else 0, "total": len(ALL_TS)}]
+            tr_max = int(TR_TS.max()) if len(TR_TS) else tmin
+            te_overlap_pct = 0.0
+            split_mode = "单划分"
+            if TE_TS is not None and len(TE_TS) and len(TR_TS):
+                te_overlap_pct = round(100.0 * float((TE_TS <= tr_max).sum()) / len(TE_TS), 1)
+                split_mode = "时间外推（Extrapolation）" if te_overlap_pct <= 1.0 else ("时间插值（Interpolation）" if te_overlap_pct >= 90.0 else "混合时间划分")
+            temporal_info = {
+                "available": True, "kind": tk,
+                "min_ts": tmin, "max_ts": tmax,
+                "min_label": _fmt_ts_value(tmin, tk), "max_label": _fmt_ts_value(tmax, tk),
+                "unique_ts": n_uniq_ts, "timeline": timeline,
+                "train_max_label": _fmt_ts_value(tr_max, tk),
+                "test_overlap_pct": te_overlap_pct, "split_mode": split_mode,
+            }
+            del ALL_TS
+
     def check_items():
         items = [
             {"cls": "", "html": f"<b>{NE:,}</b> 个实体、<b>{NR:,}</b> 个关系、<b>{tri_total:,}</b> 条三元组"
@@ -939,6 +1066,10 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
             if lk["available"]:
                 warn_lk = lk["rev_pct"] >= 10 or lk["same_pct"] >= 15
                 items.append({"cls": "warn" if warn_lk else "", "html": f"test 实体对泄漏：逆向 (t, h) 在 train 出现占 <b>{lk['rev_pct']}%</b>，同向 (h, t) 占 <b>{lk['same_pct']}%</b><small>合计 {lk['either_pct']}%（{lk['either_hit']:,}/{lk['test_n']:,}）的测试三元组两端已在 train 直接相连</small>"})
+        if temporal_info.get("available"):
+            items.append({"cls": "warn" if temporal_info["test_overlap_pct"] > 5 and temporal_info["test_overlap_pct"] < 95 else "",
+                          "html": f"时序四元组：时间跨度 <b>{temporal_info['min_label']}</b> ~ <b>{temporal_info['max_label']}</b>（共 {temporal_info['unique_ts']:,} 个时间点），划分形态：<b>{temporal_info['split_mode']}</b>"
+                                  + (f"<small>test 中有 {temporal_info['test_overlap_pct']}% 落在 train 最大时间（{temporal_info['train_max_label']}）之前</small>" if n_te > 0 else "")})
         if bad_rows:
             items.append({"cls": "warn", "html": f"被跳过的坏行 <b>{bad_rows:,}</b> 条<small>列数不等于 3，或无法按表头映射到 h / r / t</small>"})
         return items
@@ -954,7 +1085,11 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
 
     # ---------- 紧凑 CSR 索引（零百万级 Python 邻接字典） ----------
     _prog(58, "构建紧凑 CSR 索引与抽取交互子图")
-    out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
+    if is_temporal and TR_TS is not None:
+        out_ptr, out_dst, out_rel, out_ts, in_ptr, in_dst, in_rel, in_ts = build_csr_with_ts(TR, TR_TS, NE)
+    else:
+        out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
+        out_ts = in_ts = None
     eval_ptr, eval_dst, eval_rel, eval_sp = _build_eval_csr(VA, TE, NE)
     del ALL
 
@@ -1259,6 +1394,7 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
                    "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_unseen,
                    "bad_rows": bad_rows},
         "diagnostics": diagnostics,
+        "temporal": temporal_info,
         "schema_graph": schema_graph,
         "comm_graph": comm_graph,
         "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names_list[seed_u],
@@ -1277,8 +1413,9 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         "ents_by_deg": ents_by_deg,
         "comm_idx": comm_idx,
         "comm_names": comm_names,
-        "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel,
-        "in_ptr": in_ptr, "in_dst": in_dst, "in_rel": in_rel,
+        "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel, "out_ts": out_ts,
+        "in_ptr": in_ptr, "in_dst": in_dst, "in_rel": in_rel, "in_ts": in_ts,
+        "ts_kind": ts_kind,
         "eval_ptr": eval_ptr, "eval_dst": eval_dst, "eval_rel": eval_rel, "eval_sp": eval_sp,
         "va_hrt": VA, "te_hrt": TE,
         "hub_cap": HUB_CAP,
@@ -2049,14 +2186,22 @@ def analyze(files, mapping=None, task=None, dataset_name=None, progress_cb=None)
 MAX_SUBGRAPH_LINKS = 900  # 稠密 200~300 节点子图的 SVG 边预算上限，防止浏览器掉帧
 
 
-def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=None, max_links=MAX_SUBGRAPH_LINKS):
+def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=None, max_links=MAX_SUBGRAPH_LINKS,
+                          out_ts=None, ts_kind=None, t_min=None, t_max=None):
     pe = collections.OrderedDict()
     for u in sub_ids:
         for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
             v = int(out_dst[k])
             if v in sub_ids and u != v:
+                ts_v = None
+                if out_ts is not None:
+                    ts_v = int(out_ts[k])
+                    if t_min is not None and ts_v < t_min:
+                        continue
+                    if t_max is not None and ts_v > t_max:
+                        continue
                 key = (u, v) if u < v else (v, u)
-                pe.setdefault(key, []).append((u, int(out_rel[k]), v))
+                pe.setdefault(key, []).append((u, int(out_rel[k]), v, ts_v))
     links = []
     for ts in pe.values():
         seen_t, uniq = set(), []
@@ -2064,9 +2209,17 @@ def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=
             if x not in seen_t:
                 seen_t.add(x)
                 uniq.append(x)
-        h0, r0, t0 = uniq[0]
+        h0, r0, t0, _ = uniq[0]
         r0_s = i2r[r0]
-        rels = [{"r": _short_rel(i2r[rr]), "full": i2r[rr], "dir": 1 if hh == h0 else -1} for hh, rr, tt in uniq]
+        rels = []
+        for hh, rr, tt, tv in uniq:
+            lbl = _short_rel(i2r[rr])
+            full = i2r[rr]
+            if tv is not None:
+                ts_s = _fmt_ts_value(tv, ts_kind)
+                lbl = f"{lbl} [{ts_s}]"
+                full = f"{full} @ {ts_s}"
+            rels.append({"r": lbl, "full": full, "dir": 1 if hh == h0 else -1})
         prio = (1 if (seed_u is not None and (h0 == seed_u or t0 == seed_u)) else 0, len(rels))
         links.append((prio, {"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0_s), "rt": r0_s, "full": r0_s, "rels": rels}))
     total_links = len(links)
@@ -2276,24 +2429,34 @@ def search_entities(index, q, side="all", limit=20):
     return (res_pref + res_sub)[:limit]
 
 
-def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
+def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62, t_min=None, t_max=None):
     e2i, names, deg = index["e2i"], index["names"], index["deg"]
     seed_u = e2i.get(seed)
     if seed_u is None:
         raise AnalyzeError(f"实体不存在：{seed}")
     hops = 1 if int(hops) <= 1 else 2
     max_nodes = max(12, min(300, int(max_nodes or 62)))
-    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
-    in_ptr, in_dst, in_rel = index["in_ptr"], index["in_dst"], index["in_rel"]
+    out_ptr, out_dst, out_rel, out_ts = index["out_ptr"], index["out_dst"], index["out_rel"], index.get("out_ts")
+    in_ptr, in_dst, in_rel, in_ts = index["in_ptr"], index["in_dst"], index["in_rel"], index.get("in_ts")
     hub_cap = index["hub_cap"]
+    t_min_i = int(t_min) if (t_min is not None and str(t_min).strip() != "") else None
+    t_max_i = int(t_max) if (t_max is not None and str(t_max).strip() != "") else None
+
+    def _ts_ok(arr, k):
+        if arr is None or (t_min_i is None and t_max_i is None):
+            return True
+        v = int(arr[k])
+        return (t_min_i is None or v >= t_min_i) and (t_max_i is None or v <= t_max_i)
 
     S = {seed_u}
     byrel = collections.defaultdict(list)
     for k in range(int(out_ptr[seed_u]), int(out_ptr[seed_u + 1])):
+        if not _ts_ok(out_ts, k): continue
         o = int(out_dst[k])
         if o != seed_u:
             byrel[int(out_rel[k])].append(o)
     for k in range(int(in_ptr[seed_u]), int(in_ptr[seed_u + 1])):
+        if not _ts_ok(in_ts, k): continue
         o = int(in_dst[k])
         if o != seed_u:
             byrel[int(in_rel[k])].append(o)
@@ -2314,10 +2477,12 @@ def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
         cand = collections.Counter()
         for o in l1:
             for k in range(int(out_ptr[o]), int(out_ptr[o + 1])):
+                if not _ts_ok(out_ts, k): continue
                 x = int(out_dst[k])
                 if x not in S and x != seed_u and int(deg[x]) <= hub_cap:
                     cand[x] += 1
             for k in range(int(in_ptr[o]), int(in_ptr[o + 1])):
+                if not _ts_ok(in_ts, k): continue
                 x = int(in_dst[k])
                 if x not in S and x != seed_u and int(deg[x]) <= hub_cap:
                     cand[x] += 1
@@ -2330,8 +2495,16 @@ def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
     for x in l2:
         hop_map.setdefault(x, 2)
 
+    ts_note = ""
+    if out_ts is not None and (t_min_i is not None or t_max_i is not None):
+        tk = index.get("ts_kind") or "int"
+        lo_s = _fmt_ts_value(t_min_i, tk) if t_min_i is not None else "起始"
+        hi_s = _fmt_ts_value(t_max_i, tk) if t_max_i is not None else "结束"
+        ts_note = f"，时间窗口 {lo_s} ~ {hi_s}"
+
     return _pack_lp_subgraph(index, S, hop_map, seed_u,
-                             f"动态子图（以 <b>{html.escape(names[seed_u])}</b> 为种子，{hops} 跳邻域，上限 {max_nodes} 节点）")
+                             f"动态子图（以 <b>{html.escape(names[seed_u])}</b> 为种子，{hops} 跳邻域，上限 {max_nodes} 节点{ts_note}）",
+                             t_min=t_min_i, t_max=t_max_i)
 
 
 def build_community_subgraph(index, comm_id, max_nodes=62):
@@ -2386,14 +2559,18 @@ def build_community_subgraph(index, comm_id, max_nodes=62):
     )
 
 
-def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_types=None):
+def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_types=None, t_min=None, t_max=None):
     i2e, i2r, names, deg = index["i2e"], index["i2r"], index["names"], index["deg"]
-    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
+    out_ptr, out_dst, out_rel, out_ts = index["out_ptr"], index["out_dst"], index["out_rel"], index.get("out_ts")
 
     SG = nx.Graph()
     SG.add_nodes_from(sub_ids)
     for u in sub_ids:
         for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+            if out_ts is not None and (t_min is not None or t_max is not None):
+                tv = int(out_ts[k])
+                if (t_min is not None and tv < t_min) or (t_max is not None and tv > t_max):
+                    continue
             v = int(out_dst[k])
             if v in sub_ids and u != v:
                 SG.add_edge(u, v)
@@ -2425,7 +2602,10 @@ def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_type
         show_lbl = is_center or (t_lbl in ("路径节点", "扩展邻居")) or (t_lbl == "1 跳邻居" and len(node_list) <= 120) or (d >= dense_lbl_min)
         nodes.append({"id": i2e[u], "n": names[u], "t": t_lbl, "c": comm_of.get(u, 0),
                       "d": d, "g": int(deg[u]), "r": r, "lbl": show_lbl})
-    links, total_links = _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=seed_u)
+    links, total_links = _merge_lp_induced_csr(
+        sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=seed_u,
+        out_ts=out_ts, ts_kind=index.get("ts_kind"), t_min=t_min, t_max=t_max
+    )
     eval_links = _collect_eval_from_csr(
         sub_ids, index["eval_ptr"], index["eval_dst"], index["eval_rel"], index["eval_sp"], i2r, nidx
     )

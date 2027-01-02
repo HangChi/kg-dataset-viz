@@ -149,6 +149,11 @@ LP_EXPLORE_HTML = """  <div class="card graph-card">
       <label class="sel" style="font-size:12px">节点上限
         <select id="exp-max"><option value="62" selected>62</option><option value="120">120</option><option value="200">200</option><option value="300">300</option></select>
       </label>
+      <span id="exp-time-wrap" style="display:none;align-items:center;gap:6px">
+        <label class="sel" style="font-size:12px">时间窗 <select id="exp-tmin"></select></label>
+        <span style="color:var(--faint)">~</span>
+        <select id="exp-tmax" style="font:12px inherit;padding:4px 7px;border:1px solid var(--line-2);border-radius:7px;background:#fff"></select>
+      </span>
       <button class="exp-btn" id="exp-path-toggle">两点路径查询</button>
       <button class="exp-btn" id="exp-restore" style="display:none">恢复初始子图</button>
       <span class="exp-msg" id="exp-msg"></span>
@@ -253,9 +258,11 @@ LP_EXPLORE_JS = """
     if (!eid) return;
     const hops = el('exp-hops') ? el('exp-hops').value : '2';
     const maxN = el('exp-max') ? el('exp-max').value : '62';
+    const tmin = el('exp-tmin') && el('exp-tmin').value ? '&t_min=' + encodeURIComponent(el('exp-tmin').value) : '';
+    const tmax = el('exp-tmax') && el('exp-tmax').value ? '&t_max=' + encodeURIComponent(el('exp-tmax').value) : '';
     setMsg('正在抽取子图…');
     try {
-      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&hops=' + encodeURIComponent(hops) + '&max_nodes=' + encodeURIComponent(maxN));
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&hops=' + encodeURIComponent(hops) + '&max_nodes=' + encodeURIComponent(maxN) + tmin + tmax);
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       curSeed = eid;
@@ -289,10 +296,21 @@ LP_EXPLORE_JS = """
 
   if (el('exp-hops')) el('exp-hops').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
   if (el('exp-max')) el('exp-max').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
+  if (B.temporal && B.temporal.available && B.temporal.timeline && B.temporal.timeline.length > 1 && el('exp-time-wrap')){
+    const tw = el('exp-time-wrap'), smin = el('exp-tmin'), smax = el('exp-tmax');
+    tw.style.display = 'inline-flex';
+    const bins = B.temporal.timeline;
+    smin.innerHTML = '<option value="">最早</option>' + bins.map(b => `<option value="${b.lo}">${esc(b.label)}</option>`).join('');
+    smax.innerHTML = '<option value="">最晚</option>' + bins.map(b => `<option value="${b.hi}">${esc(b.label)}</option>`).join('');
+    smin.addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
+    smax.addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
+  }
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
     curSeed = origGraph.seed;
     curGraph = origGraph;
     if (el('exp-max')) el('exp-max').value = '62';
+    if (el('exp-tmin')) el('exp-tmin').value = '';
+    if (el('exp-tmax')) el('exp-tmax').value = '';
     window.__renderLPGraph(origGraph);
     restoreBtn.style.display = 'none';
     if (el('path-out')) el('path-out').innerHTML = '';

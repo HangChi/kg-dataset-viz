@@ -350,6 +350,12 @@ __CHIPS__
       <div id="diag-dir"></div>
     </div>
   </div>
+
+  <div class="card" id="temporal-card" style="display:none;margin-top:16px">
+    <div class="card-head"><span class="t">时序知识图谱 · 时间分布与外推/内插检验</span><span class="s" id="temporal-sub"></span></div>
+    <div id="chart-temporal"></div>
+    <div class="cap" id="temporal-cap"></div>
+  </div>
 </section>
 
 <!-- 03 子图 -->
@@ -627,6 +633,47 @@ function hideTip(){ tip.style('opacity', 0); }
       </div>
       ${asymRows ? `<table class="asym-tbl"><thead><tr><th>头尾最不对称关系</th><th>去重头数</th><th>去重尾数</th><th>比值</th></tr></thead><tbody>${asymRows}</tbody></table>` : ''}
       <div class="cap">头实体数远大于尾实体数的关系（如性别、国籍）呈「强汇点」形态，尾部预测通常远比头部预测容易。</div>`;
+  })();
+
+  // ---- 时序知识图谱时间分布柱状图 ----
+  (function(){
+    const T = B.temporal;
+    if (!T || !T.available || !T.timeline || !T.timeline.length) return;
+    el('temporal-card').style.display = '';
+    el('temporal-sub').textContent = `${T.min_label} ~ ${T.max_label} · ${fmt(T.unique_ts)} 个时间点 · ${T.split_mode}`;
+    const data = T.timeline;
+    const W = 1120, H = 220, m = {t:14, r:20, l:50, b:38};
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const x = d3.scaleBand().domain(d3.range(data.length)).range([0, iw]).padding(0.16);
+    const y = d3.scaleLinear().domain([0, Math.max(1, d3.max(data, d => d.total))]).range([ih, 0]).nice();
+    const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
+    const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
+    y.ticks(4).forEach(v => {
+      g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
+      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(fmt(v));
+    });
+    const cols = [['train', '#3b6f9c'], ['valid', '#c98a3c'], ['test', '#4f8a5f']];
+    data.forEach((d, i) => {
+      let acc = 0;
+      cols.forEach(([k, col]) => {
+        const v = d[k] || 0;
+        if (!v) return;
+        const y0 = y(acc + v), y1 = y(acc);
+        g.append('rect').attr('x', x(i)).attr('y', y0).attr('width', x.bandwidth()).attr('height', Math.max(1, y1 - y0))
+          .attr('rx', 1.5).attr('fill', col)
+          .append('title').text(`${d.label}\nTrain ${fmt(d.train)} · Valid ${fmt(d.valid)} · Test ${fmt(d.test)}`);
+        acc += v;
+      });
+    });
+    const step = Math.max(1, Math.ceil(data.length / 8));
+    data.forEach((d, i) => {
+      if (i % step === 0 || i === data.length - 1){
+        g.append('text').attr('class', 'tick').attr('x', x(i) + x.bandwidth() / 2).attr('y', ih + 18).attr('text-anchor', 'middle').text(d.label);
+      }
+    });
+    el('chart-temporal').appendChild(svg.node());
+    el('temporal-cap').innerHTML = `按时间分桶堆叠展示 <b>Train（蓝）</b> / <b>Valid（橙）</b> / <b>Test（绿）</b> 的事件密度。划分形态判定为 <b>${esc(T.split_mode)}</b>`
+      + (T.test_overlap_pct <= 1 ? '（测试事件完全在训练集之后，属于标准未来事件预测任务）。' : `（测试集中有 <b>${T.test_overlap_pct}%</b> 的事件不晚于训练集最大时间 ${esc(T.train_max_label)}）。`);
   })();
 })();
 
