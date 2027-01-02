@@ -5,7 +5,7 @@
   inspect_files(files)            -> 文件角色猜测 + 预览
   analyze(files, mapping, task)   -> 与现有页面模板兼容的结果 JSON
 """
-import os, re, io, json, math, base64, zipfile, random, collections, urllib.parse, unicodedata
+import os, re, io, csv, html, json, math, base64, zipfile, random, collections, urllib.parse, unicodedata
 
 import numpy as np
 import networkx as nx
@@ -108,11 +108,14 @@ def expand_files(files):
                     raise AnalyzeError(f"压缩包里内容过大：{info.filename}（> {MAX_TEXT_BYTES // 1024 // 1024}MB）")
                 data = zf.read(info)
                 total += len(data)
-                out.append({"name": info.filename, "text": data.decode("utf-8", "ignore")})
+                if total > MAX_TEXT_BYTES:
+                    raise AnalyzeError(f"压缩包里内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，demo 暂不支持。")
+                out.append({"name": info.filename, "text": data.decode("utf-8-sig", "ignore")})
         else:
             text = f.get("text")
             if text is None:
                 continue
+            text = text.lstrip("\ufeff")
             total += len(text.encode("utf-8", "ignore"))
             if total > MAX_TEXT_BYTES:
                 raise AnalyzeError(f"文件内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，demo 暂不支持。")
@@ -126,6 +129,11 @@ def expand_files(files):
 def split_fields(line, sep):
     if sep == "ws":
         return line.split()
+    if sep in (",", ";") and '"' in line:
+        try:
+            return [p.strip() for p in next(csv.reader([line], delimiter=sep))]
+        except Exception:
+            pass
     return [p.strip() for p in line.split(sep)]
 
 
@@ -288,12 +296,13 @@ def _guess_roles(meta_list, task):
     return roles
 
 
-def inspect_files(files):
-    """files: [{name, text? | b64?}] -> 每个文件的分隔符 / 表头 / 角色猜测 / 预览"""
-    expanded = expand_files(files)
+def _inspect_expanded(expanded):
+    """对已展开的文件列表做嗅探，返回 (inspect 结果, {name: layout})，避免重复解压和重复嗅探。"""
     metas, previews, problems = [], [], []
+    layouts = {}
     for f in expanded:
         layout = detect_layout(f["text"])
+        layouts[f["name"]] = layout
         stem, full = _stem(f["name"]), f["name"].lower()
         kind = _kind(stem, layout["cols"], full)
         split = _hint_split(stem)
@@ -356,31 +365,37 @@ def inspect_files(files):
         if not any(r.startswith("ea_links") or r == "ea_pairs" for r in triple_roles):
             problems.append("还没有对齐对文件（train_links / pairs.txt 等），分析时无法画双图对齐。")
 
-    return {"task": task, "files": previews, "notes": notes, "problems": problems}
+    return {"task": task, "files": previews, "notes": notes, "problems": problems}, layouts
+
+
+def inspect_files(files):
+    """files: [{name, text? | b64?}] -> 每个文件的分隔符 / 表头 / 角色猜测 / 预览"""
+    expanded = expand_files(files)
+    res, _ = _inspect_expanded(expanded)
+    return res
 
 
 # ------------------------------------------------------------------
 # 解析：把 (files + mapping) 变成 specs（带 role / sep / header / order）
 # ------------------------------------------------------------------
-def _specs_from_request(files, mapping):
-    expanded = expand_files(files)
-    ins = inspect_files(files)
+def _build_specs(expanded, ins, layouts, mapping):
     by_name = {p["name"]: p for p in ins["files"]}
     specs = []
     for f in expanded:
         info = by_name.get(f["name"])
         if not info:
             continue
+        lay = layouts[f["name"]]
         role = (mapping or {}).get(f["name"], info["role"])
         specs.append({"name": f["name"], "text": f["text"], "role": role,
-                      "sep": _sep_from_name(info["sep"]), "header": info["header"]})
-    # 重新用 detect_layout 拿到真正的 sep 与 order（inspect 只给了名字）
-    for s in specs:
-        lay = detect_layout(s["text"])
-        s["sep"] = lay["sep"]
-        s["header"] = lay["header"]
-        s["order"] = lay["order"]
+                      "sep": lay["sep"], "header": lay["header"], "order": lay["order"]})
     return specs
+
+
+def _specs_from_request(files, mapping):
+    expanded = expand_files(files)
+    ins, layouts = _inspect_expanded(expanded)
+    return _build_specs(expanded, ins, layouts, mapping)
 
 
 def _sep_from_name(label):
@@ -693,7 +708,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
     comm_sizes = [len(c) for c in comms]
     graph_desc = (
-        f"种子实体是 <b>{ename(seed)}</b>（按「关系种类多、度数适中」自动选出，避开巨型枢纽）：先取它的一跳邻居（按关系抽取），"
+        f"种子实体是 <b>{html.escape(ename(seed))}</b>（按「关系种类多、度数适中」自动选出，避开巨型枢纽）：先取它的一跳邻居（按关系抽取），"
         f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条训练集三元组（同一对实体间的多条边合并为一条）、"
         f"<b>{len(comms)}</b> 个 Louvain 社区。节点大小正比于子图内连接数，默认按「跳数」着色，可切换为社区。")
 
@@ -754,15 +769,21 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     ridx = {r: i for i, r in enumerate(top_rels_train)}
     KR = len(top_rels_train)
     prof = {e: np.zeros(KR, dtype=np.float32) for e in sample}
+    rel_seen = {e: set() for e in sample}
     nbr_deg_sum = collections.Counter()
     nbr_cnt = collections.Counter()
     for h, r, t in train:
+        ri = ridx.get(r)
         if h in prof:
-            prof[h][ridx[r] if r in ridx else 0] += 1
+            if ri is not None:
+                prof[h][ri] += 1
+            rel_seen[h].add(r)
             nbr_deg_sum[h] += train_deg[t]
             nbr_cnt[h] += 1
         if t in prof:
-            prof[t][ridx[r] if r in ridx else 0] += 1
+            if ri is not None:
+                prof[t][ri] += 1
+            rel_seen[t].add(r)
             nbr_deg_sum[t] += train_deg[h]
             nbr_cnt[t] += 1
     pts = []
@@ -770,10 +791,10 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         F = np.zeros((len(sample), KR + 3), dtype=np.float32)
         for i, e in enumerate(sample):
             row = prof[e]
-            tot = row.sum() or 1.0
+            tot = float(train_deg[e]) or 1.0
             F[i, :KR] = row / tot
             F[i, KR] = math.log1p(train_deg[e])
-            F[i, KR + 1] = float((row > 0).sum()) / max(1, KR)
+            F[i, KR + 1] = math.log1p(len(rel_seen[e]))
             F[i, KR + 2] = math.log1p(nbr_deg_sum[e] / max(1, nbr_cnt[e]))
         mu = F.mean(0)
         sd = F.std(0)
@@ -804,6 +825,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     ent_note = f"已匹配 {named:,} 个实体名" if named else "未提供名称，直接显示原始 ID"
     split_lead = "未提供 valid / test：全部三元组按训练集统计" if only_unlabeled else "按 train / valid / test 划分统计"
 
+    ds_esc = html.escape(dataset_name)
     meta = {
         "dataset": dataset_name, "source": "用户上传", "paper": "—", "family": "—",
         "entities": NE, "relations": NR,
@@ -818,13 +840,13 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "scatter_desc": ("先在全图（训练集边）上跑 Louvain 得到社区；再给每个实体构造「关系类型画像」——前 24 种关系上的边占比，加上 log 度数、关系多样性、邻居平均度数，"
                          "用 PCA 压到二维。位置靠近表示连接模式相似（连着同类关系、度相近），颜色为社区归属——"
                          "这是<b>结构投影</b>，不训练嵌入模型，秒出结果，也不代表 SOTA 指标。"),
-        "foot": f"<b>数据集</b>：{dataset_name}（用户上传，本机服务解析）· {ent_note} · {split_lead}。",
+        "foot": f"{ds_esc}（用户上传，本机服务解析）· {ent_note} · {split_lead}。",
         "has_defs": False,
         "only_unlabeled": only_unlabeled,
         "title": f"{dataset_name} · 知识图谱数据集可视化",
         "lead": (f"由上传 demo 在本机解析：<b>{NE:,}</b> 个实体、<b>{NR:,}</b> 个关系、<b>{tri_total:,}</b> 条三元组（{split_lead}）。"
                  f"下面按总览、结构画像、交互式子图、结构投影四部分展示；统计全部基于上传文件本身，未做外部校验。"),
-        "chips": [f"<b>{dataset_name}</b>", "用户上传", f"{NE:,} 实体 · {NR:,} 关系", split_lead, "本机服务解析 · 离线渲染"],
+        "chips": [f"<b>{ds_esc}</b>", "用户上传", f"{NE:,} 实体 · {NR:,} 关系", split_lead, "本机服务解析 · 离线渲染"],
     }
 
     base = {
@@ -978,13 +1000,6 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
 
     def ename(side):
         return lambda e: side["display"].get(e, e)
-
-    def rname(tok):
-        outs = []
-        for side in S.values():
-            if tok in side["rel_display"]:
-                outs.append(_short_rel(side["rel_display"][tok]))
-        return outs[0] if outs else _short_rel(tok)
 
     # 度数
     def degrees(side):
@@ -1181,23 +1196,24 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         nodes[a["a"]]["al"] = a["b"]
         nodes[a["b"]]["al"] = a["a"]
 
-    def rlab(tok):
-        for side in S.values():
-            if tok in side["rel_display"]:
-                nm = side["rel_display"][tok]
-                return _short_rel(nm), nm
+    def rlab(side_key, tok):
+        rd = S[side_key]["rel_display"]
+        if tok in rd:
+            nm = rd[tok]
+            return _short_rel(nm), nm
         return _short_rel(tok), tok
 
     links = []
     for h, r, t in E1:
-        rl, full = rlab(r)
+        rl, full = rlab("A", r)
         links.append({"s": Aidx[h], "t": Aidx[t], "r": rl, "full": full})
     for h, r, t in E2:
-        rl, full = rlab(r)
+        rl, full = rlab("B", r)
         links.append({"s": Bidx[h], "t": Bidx[t], "r": rl, "full": full})
 
     la, lb = left_names.get(sa, sa), right_names.get(sb, sb)
-    graph_desc = (f"种子对齐对：<b>{la}</b> ↔ <b>{lb}</b>（按两侧度数适中的对齐对自动选出）。左图取 2 跳邻域 <b>{len(S1)}</b> 个实体 / "
+    ds_esc = html.escape(dataset_name)
+    graph_desc = (f"种子对齐对：<b>{html.escape(la)}</b> ↔ <b>{html.escape(lb)}</b>（按两侧度数适中的对齐对自动选出）。左图取 2 跳邻域 <b>{len(S1)}</b> 个实体 / "
                   f"<b>{len(E1)}</b> 条关系三元组，右图取 <b>{len(S2)}</b> 个实体 / <b>{len(E2)}</b> 条三元组；"
                   f"两侧子图内共有 <b>{len(align)}</b> 组对齐对落在视野里（绿色虚线，其中粗线是种子对）。")
 
@@ -1241,10 +1257,10 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         "lead": (f"由上传 demo 在本机解析：左图 <b>{len(ent1):,}</b> 个实体、右图 <b>{len(ent2):,}</b> 个实体，"
                  f"<b>{n_pairs:,}</b> 组对齐对（{split_summary}），左图 {len(tr1):,} / 右图 {len(tr2):,} 条关系三元组。"
                  "下面分为总览、结构与对齐特征、双图对齐视图三部分。"),
-        "chips": [f"<b>{dataset_name}</b>", "用户上传", f"左 {len(ent1):,} · 右 {len(ent2):,} 实体",
+        "chips": [f"<b>{ds_esc}</b>", "用户上传", f"左 {len(ent1):,} · 右 {len(ent2):,} 实体",
                   f"对齐对 {n_pairs:,}", "本机服务解析 · 离线渲染"],
         "ex_sub": "按度数挑选的对齐对" + ("（test 划分）" if pair_rows["test"] else ""),
-        "foot": (f"<b>数据</b>：{dataset_name}（用户上传，本机服务解析）· 左图 {len(ent1):,} 实体 / 右图 {len(ent2):,} 实体 · 对齐对 {n_pairs:,}"
+        "foot": (f"<b>数据</b>：{ds_esc}（用户上传，本机服务解析）· 左图 {len(ent1):,} 实体 / 右图 {len(ent2):,} 实体 · 对齐对 {n_pairs:,}"
                  + (f" · 跳过无法映射的对齐对 {skipped_pairs} 行" if skipped_pairs else "")
                  + (f" · 跳过坏行 {bad_rows} 行" if bad_rows else "")
                  + "。<br><b>计算</b>：统计、名称相似度与双图子图由本机 Python 服务完成，渲染用 d3 v7.9.2；子图是可读性筛选后的 2 跳邻域，不是全图采样。"),
@@ -1288,9 +1304,10 @@ def _load_trans(spec):
 # 入口
 # ------------------------------------------------------------------
 def analyze(files, mapping=None, task=None, dataset_name=None):
-    specs = _specs_from_request(files, mapping or {})
-    ins_task = inspect_files(files).get("task")
-    task = task if task in ("lp", "ea") else ins_task
+    expanded = expand_files(files)
+    ins, layouts = _inspect_expanded(expanded)
+    specs = _build_specs(expanded, ins, layouts, mapping or {})
+    task = task if task in ("lp", "ea") else ins.get("task")
     if task is None:
         raise AnalyzeError("无法判定任务类型：没有读到三元组文件。")
     name = dataset_name or "上传的数据集"
