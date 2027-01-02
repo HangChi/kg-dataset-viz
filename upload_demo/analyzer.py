@@ -5,10 +5,27 @@
   inspect_files(files)            -> 文件角色猜测 + 预览
   analyze(files, mapping, task)   -> 与现有页面模板兼容的结果 JSON
 """
-import os, re, io, csv, html, json, math, base64, zipfile, random, collections, urllib.parse, unicodedata
+from array import array
+import os, re, io, csv, sys, html, json, math, base64, zipfile, random, contextlib, collections, urllib.parse, unicodedata
 
 import numpy as np
 import networkx as nx
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SCRIPTS_DIR = os.path.join(ROOT, "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from kg_engine import (  # noqa: E402
+    build_csr,
+    compute_cardinality,
+    compute_ccdf,
+    compute_ea_struct_sim_vec,
+    compute_lp_diagnostics_vec,
+    connected_components_sizes,
+    count_duplicates,
+    dedup_undirected_edges,
+)
 
 
 class AnalyzeError(Exception):
@@ -84,44 +101,118 @@ def jaccard(a, b):
 
 
 # ------------------------------------------------------------------
-# 展开上传内容（含 zip）
+# 展开上传内容（支持磁盘流式 path 与传统内存 text / b64 zip）
 # ------------------------------------------------------------------
-MAX_TEXT_BYTES = 120 * 1024 * 1024  # 解压 / 文本总量上限
+MAX_TEXT_BYTES = 1536 * 1024 * 1024  # 解压 / 文本总量上限（1.5GB，支持百万级数据集）
+
+
+@contextlib.contextmanager
+def _open_text_iter(spec):
+    """按行流式读取文件（磁盘文件逐行流式读，内存文本惰性 StringIO 读）。"""
+    path = spec.get("path")
+    if path:
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
+            yield fh
+    else:
+        yield io.StringIO((spec.get("text") or "").lstrip("\ufeff"))
+
+
+def _read_all_text(spec, max_bytes=64 * 1024 * 1024):
+    """读取小型 JSON / 映射文件全文。"""
+    path = spec.get("path")
+    if path:
+        sz = os.path.getsize(path)
+        if sz > max_bytes:
+            raise AnalyzeError(f"{spec.get('name', '文件')} 过大（> {max_bytes // 1024 // 1024}MB），无法作为 JSON 一次性解析。")
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
+            return fh.read()
+    return (spec.get("text") or "").lstrip("\ufeff")
+
+
+def _count_lines(f):
+    """快速统计行数：磁盘文件按 256KB 二进制块计数，100MB 仅需 ~15ms。"""
+    path = f.get("path")
+    if path:
+        sz = os.path.getsize(path)
+        if sz == 0:
+            return 0
+        nl = 0
+        with open(path, "rb") as fh:
+            while True:
+                buf = fh.read(262144)
+                if not buf:
+                    break
+                nl += buf.count(b"\n")
+        return nl + 1
+    text = f.get("text") or ""
+    return (text.count("\n") + 1) if text else 0
+
+
+def _sample_head_lines(f_or_text, max_nonempty=120, max_preview=6):
+    """仅读取文件头部若干行用于布局嗅探与预览，避免全量加载大文件。"""
+    lines = []
+    preview = []
+    spec = {"text": f_or_text} if isinstance(f_or_text, str) else f_or_text
+    scanned = 0
+    with _open_text_iter(spec) as fh:
+        for raw in fh:
+            scanned += 1
+            if scanned > 4000 and len(lines) >= 20:
+                break
+            s = raw.rstrip("\r\n")
+            st = s.strip()
+            if not st:
+                continue
+            if len(preview) < max_preview:
+                preview.append(ellipsis(s, 160))
+            if not st.startswith("#"):
+                lines.append(s)
+                if len(lines) >= max_nonempty:
+                    break
+    return lines, preview
 
 
 def expand_files(files):
-    """files: [{name, text? | b64?}] -> [{name, text}]，zip 会被解开。"""
+    """files: [{name, path? | text? | b64?}] -> [{name, path? | text?, size}]，zip 会被解开。"""
     out = []
     total = 0
     for f in files or []:
         name = (f.get("name") or "unnamed").replace("\\", "/")
-        if name.lower().endswith(".zip") and f.get("b64"):
+        path = f.get("path")
+        if path and os.path.isfile(path) and not name.lower().endswith(".zip"):
+            sz = os.path.getsize(path)
+            total += sz
+            if total > MAX_TEXT_BYTES:
+                raise AnalyzeError(f"文件内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，暂不支持。")
+            out.append({"name": name, "path": path, "size": sz})
+        elif name.lower().endswith(".zip") and (f.get("b64") or (path and os.path.isfile(path))):
             try:
-                raw = base64.b64decode(f["b64"])
-                zf = zipfile.ZipFile(io.BytesIO(raw))
+                zf = zipfile.ZipFile(path) if (path and os.path.isfile(path)) else zipfile.ZipFile(io.BytesIO(base64.b64decode(f["b64"])))
             except Exception as e:
                 raise AnalyzeError(f"无法解压 {name}：{e}")
-            for info in zf.infolist():
-                if info.is_dir() or info.file_size == 0:
-                    continue
-                if info.filename.startswith("__MACOSX") or "/._" in info.filename or info.filename.endswith(".DS_Store"):
-                    continue
-                if info.file_size > MAX_TEXT_BYTES - total:
-                    raise AnalyzeError(f"压缩包里内容过大：{info.filename}（> {MAX_TEXT_BYTES // 1024 // 1024}MB）")
-                data = zf.read(info)
-                total += len(data)
-                if total > MAX_TEXT_BYTES:
-                    raise AnalyzeError(f"压缩包里内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，demo 暂不支持。")
-                out.append({"name": info.filename, "text": data.decode("utf-8-sig", "ignore")})
+            with zf:
+                for info in zf.infolist():
+                    if info.is_dir() or info.file_size == 0:
+                        continue
+                    if info.filename.startswith("__MACOSX") or "/._" in info.filename or info.filename.endswith(".DS_Store"):
+                        continue
+                    if info.file_size > MAX_TEXT_BYTES - total:
+                        raise AnalyzeError(f"压缩包里内容过大：{info.filename}（> {MAX_TEXT_BYTES // 1024 // 1024}MB）")
+                    data = zf.read(info)
+                    total += len(data)
+                    if total > MAX_TEXT_BYTES:
+                        raise AnalyzeError(f"压缩包里内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，暂不支持。")
+                    out.append({"name": info.filename, "text": data.decode("utf-8-sig", "ignore"), "size": len(data)})
         else:
             text = f.get("text")
             if text is None:
                 continue
             text = text.lstrip("\ufeff")
-            total += len(text.encode("utf-8", "ignore"))
+            sz = len(text.encode("utf-8", "ignore"))
+            total += sz
             if total > MAX_TEXT_BYTES:
-                raise AnalyzeError(f"文件内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，demo 暂不支持。")
-            out.append({"name": name, "text": text})
+                raise AnalyzeError(f"文件内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，暂不支持。")
+            out.append({"name": name, "text": text, "size": sz})
     return out
 
 
@@ -139,9 +230,12 @@ def split_fields(line, sep):
     return [p.strip() for p in line.split(sep)]
 
 
-def detect_layout(text):
+def detect_layout(f_or_text, _preloaded_lines=None):
     """返回 {sep, sep_name, header, order, cols, n_lines}"""
-    lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")][:120]
+    if _preloaded_lines is not None:
+        lines = _preloaded_lines
+    else:
+        lines, _ = _sample_head_lines(f_or_text, max_nonempty=120, max_preview=0)
     if not lines:
         return {"sep": "\t", "sep_name": "tab", "header": False, "order": None, "cols": 0, "n_lines": 0}
 
@@ -305,7 +399,8 @@ def _inspect_expanded(expanded):
     metas, previews, problems = [], [], []
     layouts = {}
     for f in expanded:
-        layout = detect_layout(f["text"])
+        head_lines, preview_lines = _sample_head_lines(f, max_nonempty=120, max_preview=6)
+        layout = detect_layout(f, _preloaded_lines=head_lines)
         layouts[f["name"]] = layout
         stem, full = _stem(f["name"]), f["name"].lower()
         kind = _kind(stem, layout["cols"], full)
@@ -320,10 +415,10 @@ def _inspect_expanded(expanded):
                       "layout": layout})
         previews.append({
             "name": f["name"],
-            "size": len(f["text"].encode("utf-8", "ignore")),
-            "lines": f["text"].count("\n") + 1,
+            "size": f.get("size", 0),
+            "lines": _count_lines(f),
             "sep": layout["sep_name"], "cols": layout["cols"], "header": layout["header"],
-            "preview": [ellipsis(l, 160) for l in f["text"].splitlines() if l.strip()][:6],
+            "preview": preview_lines,
         })
         if layout["cols"] == 0:
             problems.append(f"{f['name']} 是空文件，已忽略。")
@@ -391,8 +486,13 @@ def _build_specs(expanded, ins, layouts, mapping):
             continue
         lay = layouts[f["name"]]
         role = (mapping or {}).get(f["name"], info["role"])
-        specs.append({"name": f["name"], "text": f["text"], "role": role,
-                      "sep": lay["sep"], "header": lay["header"], "order": lay["order"]})
+        sp = {"name": f["name"], "role": role,
+              "sep": lay["sep"], "header": lay["header"], "order": lay["order"]}
+        if f.get("path"):
+            sp["path"] = f["path"]
+        else:
+            sp["text"] = f.get("text", "")
+        specs.append(sp)
     return specs
 
 
@@ -407,64 +507,41 @@ def _sep_from_name(label):
 
 
 def _iter_rows(spec, ncol):
-    lines = spec["text"].splitlines()
-    if spec.get("header") and lines:
-        lines = lines[1:]
     rows, bad = [], 0
     order = spec.get("order")
     sep = spec["sep"]
-    for l in lines:
-        if not l.strip() or l.lstrip().startswith("#"):
-            continue
-        parts = split_fields(l, sep)
-        if len(parts) != ncol:
-            bad += 1
-            continue
-        if order and ncol == len(order):
-            try:
-                parts = [parts[i] for i in order]
-            except IndexError:
+    skip_header = bool(spec.get("header"))
+    with _open_text_iter(spec) as fh:
+        for raw in fh:
+            l = raw.rstrip("\r\n")
+            st = l.strip()
+            if not st or st[0] == "#":
+                continue
+            if skip_header:
+                skip_header = False
+                continue
+            parts = split_fields(l, sep)
+            if len(parts) != ncol:
                 bad += 1
                 continue
-        rows.append(tuple(parts))
+            if order and ncol == len(order):
+                try:
+                    parts = [parts[i] for i in order]
+                except IndexError:
+                    bad += 1
+                    continue
+            rows.append(tuple(parts))
     return rows, bad
 
 
 # ==================================================================
 # 链路预测
 # ==================================================================
-def _union_find_components(edges, nodes):
-    parent = {n: n for n in nodes}
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in edges:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-    cnt = collections.Counter(find(n) for n in nodes)
-    return sorted(cnt.values(), reverse=True)
-
-
 def _ccdf(deg, ents, max_points=400):
-    cnt = collections.Counter(deg.get(e, 0) for e in ents)
-    mx = max(cnt) if cnt else 0
-    tot = len(ents) or 1
-    surv = 0
-    arr = []
-    for k in range(mx, 0, -1):
-        surv += cnt.get(k, 0)
-        if k <= 40 or k % 10 == 0 or k == mx:
-            arr.append({"k": k, "p": round(surv / tot, 6)})
-    arr.reverse()
-    if len(arr) > max_points:
-        step = math.ceil(len(arr) / max_points)
-        arr = arr[::step] + ([arr[-1]] if arr[-1] not in arr[::step] else [])
-    return arr
+    if not ents:
+        return []
+    arr = np.fromiter((deg.get(e, 0) for e in ents), dtype=np.int32, count=len(ents))
+    return compute_ccdf(arr, max_points=max_points)
 
 
 def _short_rel(r, maxlen=28):
@@ -475,252 +552,234 @@ def _short_rel(r, maxlen=28):
     return seg
 
 
-def _compute_lp_diagnostics(train_t, test_t, all_t, ents_list, rel_gloss_fn, ent_name_fn):
-    if test_t:
-        tr_pairs = {(h, t) for h, r, t in train_t}
-        rev_hit = sum(1 for h, r, t in test_t if (t, h) in tr_pairs)
-        same_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs)
-        either_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs or (t, h) in tr_pairs)
-        nt = len(test_t)
-        leakage = {
-            "available": True, "test_n": nt,
-            "rev_hit": rev_hit, "rev_pct": round(100 * rev_hit / nt, 1),
-            "same_hit": same_hit, "same_pct": round(100 * same_hit / nt, 1),
-            "either_hit": either_hit, "either_pct": round(100 * either_hit / nt, 1),
-        }
-    else:
-        leakage = {"available": False, "test_n": 0, "rev_hit": 0, "rev_pct": 0.0, "same_hit": 0, "same_pct": 0.0, "either_hit": 0, "either_pct": 0.0}
-
-    rel_pairs = collections.defaultdict(set)
-    rel_tri_n = collections.Counter()
-    dir_rels = collections.defaultdict(list)
-    for h, r, t in train_t:
-        rel_tri_n[r] += 1
-        if h != t:
-            if (h, t) not in rel_pairs[r]:
-                rel_pairs[r].add((h, t))
-                dir_rels[(h, t)].append(r)
-
-    sym_rates = {}
-    for r, ps in rel_pairs.items():
-        if ps:
-            sym_rates[r] = sum(1 for h, t in ps if (t, h) in ps) / len(ps)
-
-    inv_co = collections.Counter()
-    for (h, t), rs1 in dir_rels.items():
-        rs2 = dir_rels.get((t, h))
-        if not rs2:
-            continue
-        for r1 in rs1:
-            for r2 in rs2:
-                if r1 < r2:
-                    inv_co[(r1, r2)] += 1
-
-    in_inv = set()
-    inv_pairs_list = []
-    for (r1, r2), co in inv_co.items():
-        if sym_rates.get(r1, 0.0) >= 0.5 or sym_rates.get(r2, 0.0) >= 0.5:
-            continue
-        denom = min(len(rel_pairs[r1]), len(rel_pairs[r2]))
-        if denom >= 3 and co / denom >= 0.5:
-            in_inv.add(r1)
-            in_inv.add(r2)
-            inv_pairs_list.append((co, round(100 * co / denom, 0), r1, r2))
-    inv_pairs_list.sort(key=lambda x: (-x[0], -x[1]))
-
-    pat_rels = collections.Counter()
-    pat_tris = collections.Counter()
-    sym_examples = []
-    for r, ps in rel_pairs.items():
-        sr = sym_rates.get(r, 0.0)
-        if sr >= 0.5:
-            k = "sym"
-            sym_examples.append((len(ps), round(100 * sr, 0), r))
-        elif r in in_inv:
-            k = "inv"
-        elif sr < 0.05:
-            k = "anti"
+def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
+    """流式解析单个三元组文件，直接编码为 int32 数组，避免千万级 Python 字符串元组内存开销。"""
+    bad = 0
+    sep = spec["sep"]
+    order = spec.get("order")
+    skip_header = bool(spec.get("header"))
+    e_get = e2i.get
+    r_get = r2i.get
+    with _open_text_iter(spec) as fh:
+        if sep == "\t" and not order:
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                if skip_header:
+                    skip_header = False
+                    continue
+                parts = l.split("\t")
+                if len(parts) != 3:
+                    bad += 1
+                    continue
+                h, r, t = parts[0].strip(), parts[1].strip(), parts[2].strip()
+                if not (h and r and t):
+                    continue
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e)
+                    e2i[h] = hi
+                    i2e.append(h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r)
+                    r2i[r] = ri
+                    i2r.append(r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e)
+                    e2i[t] = ti
+                    i2e.append(t)
+                hs.append(hi)
+                rs.append(ri)
+                ts.append(ti)
         else:
-            k = "mixed"
-        pat_rels[k] += 1
-        pat_tris[k] += rel_tri_n[r]
-    sym_examples.sort(key=lambda x: (-x[0], -x[1]))
-    tot_tr = sum(pat_tris.values()) or 1
-    pat_meta = [
-        ("anti", "反对称 / 单向", "#1d4ed8"),
-        ("inv", "成对逆关系", "#d97706"),
-        ("sym", "对称关系", "#0f766e"),
-        ("mixed", "混合 / 弱对称", "#7c3aed"),
-    ]
-    patterns = {
-        "counts": [
-            {"key": k, "label": lb, "color": col, "rels": pat_rels[k],
-             "triples": pat_tris[k], "pct": round(100 * pat_tris[k] / tot_tr, 1)}
-            for k, lb, col in pat_meta
-        ],
-        "sym_examples": [f"{rel_gloss_fn(r)} ({int(pct)}%)" for _, pct, r in sym_examples[:4]],
-        "inv_examples": [f"{rel_gloss_fn(r1)} ↔ {rel_gloss_fn(r2)} ({int(pct)}%)" for _, pct, r1, r2 in inv_pairs_list[:4]],
-        "inv_pair_count": len(inv_pairs_list),
-    }
-    tips = []
-    if leakage["available"] and leakage["rev_pct"] >= 20:
-        tips.append(f"测试集逆向泄漏高达 {leakage['rev_pct']}%，评测时容易因记住逆边虚高。")
-    elif leakage["available"] and leakage["same_pct"] >= 20:
-        tips.append(f"测试集同向多关系重对占 {leakage['same_pct']}%，关联关系预测信号强。")
-    if pat_tris["sym"] / tot_tr >= 0.08:
-        tips.append("对称关系三元组占比较高，TransE 难以表达（宜选 RotatE / ComplEx）。")
-    if not tips:
-        tips.append("以反对称关系为主且无明显逆向泄漏，适合作为标准链路预测基准。")
-    patterns["tip"] = " ".join(tips)
-
-    out_d = collections.Counter()
-    in_d = collections.Counter()
-    r_heads = collections.defaultdict(set)
-    r_tails = collections.defaultdict(set)
-    r_cnt = collections.Counter()
-    for h, r, t in all_t:
-        out_d[h] += 1
-        in_d[t] += 1
-        r_heads[r].add(h)
-        r_tails[r].add(t)
-        r_cnt[r] += 1
-    ne = len(ents_list) or 1
-    only_out = sum(1 for e in ents_list if out_d[e] > 0 and in_d[e] == 0)
-    only_in = sum(1 for e in ents_list if in_d[e] > 0 and out_d[e] == 0)
-    both_io = ne - only_out - only_in
-    max_out_e = max(ents_list, key=lambda e: out_d[e]) if ents_list else ""
-    max_in_e = max(ents_list, key=lambda e: in_d[e]) if ents_list else ""
-    asym_cands = []
-    min_r_n = max(10, len(all_t) // 2000)
-    for r, n in r_cnt.items():
-        if n < min_r_n and len(r_cnt) > 8:
-            continue
-        nh, nt_ = len(r_heads[r]), len(r_tails[r])
-        ratio = max(nh / max(1, nt_), nt_ / max(1, nh))
-        asym_cands.append((ratio, n, r, nh, nt_))
-    asym_cands.sort(key=lambda x: (-x[0], -x[1]))
-    direction = {
-        "only_out": only_out, "only_out_pct": round(100 * only_out / ne, 1),
-        "both": both_io, "both_pct": round(100 * both_io / ne, 1),
-        "only_in": only_in, "only_in_pct": round(100 * only_in / ne, 1),
-        "max_out": {"name": ent_name_fn(max_out_e), "deg": out_d[max_out_e]},
-        "max_in": {"name": ent_name_fn(max_in_e), "deg": in_d[max_in_e]},
-        "asymmetric_rels": [
-            {"gloss": rel_gloss_fn(r), "rel": r, "nh": nh, "nt": nt_, "ratio": round(ratio, 1)}
-            for ratio, _, r, nh, nt_ in asym_cands[:6]
-        ],
-    }
-    return {"leakage": leakage, "patterns": patterns, "direction": direction}
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                if skip_header:
+                    skip_header = False
+                    continue
+                parts = split_fields(l, sep)
+                if len(parts) != 3:
+                    bad += 1
+                    continue
+                if order and len(order) == 3:
+                    try:
+                        h, r, t = parts[order[0]], parts[order[1]], parts[order[2]]
+                    except IndexError:
+                        bad += 1
+                        continue
+                else:
+                    h, r, t = parts[0], parts[1], parts[2]
+                if not (h and r and t):
+                    continue
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e)
+                    e2i[h] = hi
+                    i2e.append(h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r)
+                    r2i[r] = ri
+                    i2r.append(r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e)
+                    e2i[t] = ti
+                    i2e.append(t)
+                hs.append(hi)
+                rs.append(ri)
+                ts.append(ti)
+    return bad
 
 
-class _LP:
-    pass
+def _arrays_to_hrt(hs, rs, ts):
+    n = len(hs)
+    if n == 0:
+        return np.empty((0, 3), dtype=np.int32)
+    arr = np.empty((n, 3), dtype=np.int32)
+    arr[:, 0] = np.frombuffer(hs, dtype=np.int32)
+    arr[:, 1] = np.frombuffer(rs, dtype=np.int32)
+    arr[:, 2] = np.frombuffer(ts, dtype=np.int32)
+    return arr
+
+
+def _build_eval_csr(va_hrt, te_hrt, ne):
+    """构建紧凑 Valid/Test 出边 CSR（test=0, valid=1），供子图叠加 O(|S|·deg) 查询。"""
+    chunks = []
+    sp_chunks = []
+    for sp_code, arr in ((0, te_hrt), (1, va_hrt)):
+        if len(arr):
+            m = arr[:, 0] != arr[:, 2]
+            if m.any():
+                sub = arr[m]
+                chunks.append(sub)
+                sp_chunks.append(np.full(len(sub), sp_code, dtype=np.int8))
+    if not chunks:
+        return (
+            np.zeros(ne + 1, dtype=np.int64),
+            np.empty(0, dtype=np.int32),
+            np.empty(0, dtype=np.int32),
+            np.empty(0, dtype=np.int8),
+        )
+    ev = np.vstack(chunks)
+    sp = np.concatenate(sp_chunks)
+    h = ev[:, 0]
+    cnt = np.bincount(h, minlength=ne)
+    ptr = np.empty(ne + 1, dtype=np.int64)
+    ptr[0] = 0
+    np.cumsum(cnt, out=ptr[1:])
+    # 稳定排序保持 test(0) 排在 valid(1) 之前
+    ord_h = np.argsort(h, kind="stable")
+    return (
+        ptr,
+        np.ascontiguousarray(ev[ord_h, 2], dtype=np.int32),
+        np.ascontiguousarray(ev[ord_h, 1], dtype=np.int32),
+        np.ascontiguousarray(sp[ord_h], dtype=np.int8),
+    )
 
 
 def analyze_lp(specs, dataset_name="上传的数据集"):
-    splits = {"train": [], "valid": [], "test": []}
-    unlabeled = []
+    e2i, i2e = {}, []
+    r2i, i2r = {}, []
+    bufs = {
+        "train": (array("i"), array("i"), array("i")),
+        "valid": (array("i"), array("i"), array("i")),
+        "test": (array("i"), array("i"), array("i")),
+        "unlabeled": (array("i"), array("i"), array("i")),
+    }
     names = {}
     bad_rows = 0
-    seen_roles = []
     for s in specs:
         role = s["role"]
         if role == "names":
             names.update(_load_names(s))
         elif role in ("lp_train", "lp_valid", "lp_test", "lp_triples"):
-            seen_roles.append(role)
-            rows, nb = _iter_rows(s, 3)
-            bad_rows += nb
-            rows = [r for r in rows if r[0] and r[1] and r[2]]
-            if role == "lp_triples":
-                unlabeled.extend(rows)
-            else:
-                splits[role.split("_")[1]].extend(rows)
+            key = "unlabeled" if role == "lp_triples" else role.split("_")[1]
+            hs, rs, ts = bufs[key]
+            bad_rows += _stream_lp_triples(s, e2i, i2e, r2i, i2r, hs, rs, ts)
 
-    if not (splits["train"] or splits["valid"] or splits["test"] or unlabeled):
+    has_labeled = any(len(bufs[k][0]) > 0 for k in ("train", "valid", "test"))
+    has_unlabeled = len(bufs["unlabeled"][0]) > 0
+    if not (has_labeled or has_unlabeled):
         raise AnalyzeError("没有解析到三元组：请确认文件是每行 h、r、t 三列（tab / 逗号 / 空白分隔）。")
 
     only_unlabeled = False
-    if not any(splits.values()):
-        splits["train"] = unlabeled
+    if not has_labeled:
+        bufs["train"] = bufs["unlabeled"]
+        bufs["unlabeled"] = (array("i"), array("i"), array("i"))
         only_unlabeled = True
-    elif unlabeled and not splits["train"]:
-        splits["train"] = unlabeled
+    elif has_unlabeled and len(bufs["train"][0]) == 0:
+        bufs["train"] = bufs["unlabeled"]
+        bufs["unlabeled"] = (array("i"), array("i"), array("i"))
 
-    train, valid, test = splits["train"], splits["valid"], splits["test"]
-    all_triples = train + valid + test
-    if not all_triples:
+    TR = _arrays_to_hrt(*bufs["train"])
+    VA = _arrays_to_hrt(*bufs["valid"])
+    TE = _arrays_to_hrt(*bufs["test"])
+    bufs.clear()
+
+    non_empty = [a for a in (TR, VA, TE) if len(a)]
+    if not non_empty:
         raise AnalyzeError("三元组为空，无法分析。")
+    ALL = np.vstack(non_empty)
+
+    NE, NR = len(i2e), len(i2r)
+    n_tr, n_va, n_te = len(TR), len(VA), len(TE)
+    tri_total = len(ALL)
+    names_list = [names.get(e, e) for e in i2e] if names else i2e
 
     def ename(e):
         return names.get(e, e)
 
-    deg = collections.Counter()
-    for h, r, t in all_triples:
-        deg[h] += 1
-        deg[t] += 1
-    for h, r, t in train:
-        deg.setdefault(h, 0)
-        deg.setdefault(t, 0)
+    # 度数 / 连通分量 / CCDF（全向量化）
+    deg_arr = (np.bincount(ALL[:, 0], minlength=NE) + np.bincount(ALL[:, 2], minlength=NE)).astype(np.int32)
+    comp_sizes = connected_components_sizes(ALL, NE)
+    arr = compute_ccdf(deg_arr, max_points=400)
+    maxd = int(deg_arr.max()) if NE else 0
+    max_ent_i = int(np.argmax(deg_arr)) if NE else 0
+    median_deg = int(np.sort(deg_arr)[NE // 2]) if NE else 0
 
-    ents = sorted(deg.keys())
-    rels = sorted({r for h, r, t in all_triples})
-    NE, NR = len(ents), len(rels)
-    tri_total = len(all_triples)
+    # 关系频次 & 基数
+    rel_freq = np.bincount(TR[:, 1], minlength=NR) if len(TR) else np.zeros(NR, dtype=np.int64)
+    rel_freq_all = np.bincount(ALL[:, 1], minlength=NR)
+    top_r_idx = np.argsort(-rel_freq_all, kind="stable")[:16]
+    top_rels_data = [
+        {"rel": i2r[ri], "short": _short_rel(i2r[ri]), "gloss": _short_rel(i2r[ri]),
+         "train": int(rel_freq[ri]), "all": int(rel_freq_all[ri])}
+        for ri in top_r_idx.tolist()
+    ]
+    card_stats = compute_cardinality(TR, NE, NR)
 
-    # 连通分量（无向）
-    edges_und = [(h, t) for h, r, t in all_triples if h != t]
-    comp_sizes = _union_find_components(edges_und, ents)
-
-    # 度分布
-    arr = _ccdf(deg, ents)
-    maxd = max(deg.values())
-    max_ent = max(ents, key=lambda e: deg[e])
-
-    # 关系频次
-    rel_freq = collections.Counter(r for h, r, t in train)
-    rel_freq_all = collections.Counter(r for h, r, t in all_triples)
-    top_rels = sorted(rel_freq_all.items(), key=lambda x: -x[1])[:16]
-    top_rels_data = [{"rel": r, "short": _short_rel(r), "gloss": _short_rel(r),
-                      "train": rel_freq[r], "all": rel_freq_all[r]} for r, _ in top_rels]
-
-    # 关系基数
-    cc = collections.Counter()
-    r_heads = collections.defaultdict(set)
-    r_tails = collections.defaultdict(set)
-    r_n = collections.Counter()
-    for h, r, t in train:
-        r_heads[r].add(h)
-        r_tails[r].add(t)
-        r_n[r] += 1
-    for r in rels:
-        n = r_n.get(r, 0)
-        if n == 0:
-            continue
-        nh, nt = len(r_heads[r]), len(r_tails[r])
-        c = ("1-1" if n / nh < 1.5 else "1-N") if n / nt < 1.5 else ("N-1" if n / nh < 1.5 else "N-N")
-        cc[c] += 1
-    card_stats = [{"type": k, "rels": cc.get(k, 0)} for k in ["1-1", "1-N", "N-1", "N-N"]]
-
-    # 质量检查
-    seen, dup_cross = set(), 0
-    for sp in (train, valid, test):
-        for x in sp:
-            if x in seen:
-                dup_cross += 1
-            seen.add(x)
-    self_loops = sum(1 for h, r, t in all_triples if h == t)
-    deg1 = sum(1 for e in ents if deg[e] == 1)
-    if test:
-        train_e = {e for h, r, t in train for e in (h, t)}
-        test_e = {e for h, r, t in test for e in (h, t)}
-        test_unseen_e = len(test_e - train_e)
-        test_unseen_triples = sum(1 for h, r, t in test if h not in train_e or t not in train_e)
-        rel_unseen = len({r for h, r, t in test} - {r for h, r, t in train})
+    # 质量检查（向量化）
+    dup_cross = count_duplicates(ALL)
+    self_loops = int((ALL[:, 0] == ALL[:, 2]).sum())
+    deg1 = int((deg_arr == 1).sum())
+    if len(TE) > 0:
+        tr_seen_e = np.zeros(NE, dtype=bool)
+        if len(TR):
+            tr_seen_e[TR[:, 0]] = True
+            tr_seen_e[TR[:, 2]] = True
+        te_seen_e = np.zeros(NE, dtype=bool)
+        te_seen_e[TE[:, 0]] = True
+        te_seen_e[TE[:, 2]] = True
+        test_unseen_e = int((te_seen_e & (~tr_seen_e)).sum())
+        test_unseen_triples = int(((~tr_seen_e[TE[:, 0]]) | (~tr_seen_e[TE[:, 2]])).sum())
+        tr_seen_r = np.zeros(NR, dtype=bool)
+        if len(TR):
+            tr_seen_r[TR[:, 1]] = True
+        te_seen_r = np.zeros(NR, dtype=bool)
+        te_seen_r[TE[:, 1]] = True
+        rel_unseen = int((te_seen_r & (~tr_seen_r)).sum())
     else:
         test_unseen_e = test_unseen_triples = rel_unseen = 0
 
-    diagnostics = _compute_lp_diagnostics(train, test, all_triples, ents, _short_rel, ename)
+    diagnostics = compute_lp_diagnostics_vec(TR, TE, ALL, NE, NR, i2e, i2r, _short_rel, ename)
 
     def check_items():
         items = [
@@ -738,7 +797,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         items.append({"cls": "warn" if deg1 else "", "html": f"度数为 1 的悬挂实体 <b>{deg1:,}</b> 个<small>训练信号极少，链路预测时往往是难点</small>"})
         if only_unlabeled:
             items.append({"cls": "warn", "html": "没有提供 valid / test 文件<small>全部三元组按训练集统计；页面里的划分条只显示 Train</small>"})
-        elif test:
+        elif n_te > 0:
             if test_unseen_e:
                 items.append({"cls": "warn", "html": f"test 中出现但 train 未见过的实体 <b>{test_unseen_e:,}</b> 个，涉及 <b>{test_unseen_triples:,}</b> 条三元组<small>直推式模型只能靠邻居猜</small>"})
             else:
@@ -753,177 +812,191 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
             items.append({"cls": "warn", "html": f"被跳过的坏行 <b>{bad_rows:,}</b> 条<small>列数不等于 3，或无法按表头映射到 h / r / t</small>"})
         return items
 
-    top_ents = sorted(ents, key=lambda e: -deg[e])[:14]
-    top_ents_data = [{"name": ename(e), "mid": e, "deg": deg[e]} for e in top_ents]
+    ents_by_deg = np.argsort(-deg_arr, kind="stable").astype(np.int32)
+    top_ents_data = [{"name": names_list[u], "mid": i2e[u], "deg": int(deg_arr[u])} for u in ents_by_deg[:14].tolist()]
 
     splits_js = [
-        {"name": "Train", "n": len(train), "c": "var(--s1)"},
-        {"name": "Valid", "n": len(valid), "c": "var(--s2)"},
-        {"name": "Test", "n": len(test), "c": "var(--s3)"},
+        {"name": "Train", "n": len(TR), "c": "var(--s1)"},
+        {"name": "Valid", "n": len(VA), "c": "var(--s2)"},
+        {"name": "Test", "n": len(TE), "c": "var(--s3)"},
     ]
 
-    # ---------- 子图 ----------
-    out_edges = collections.defaultdict(list)
-    in_edges = collections.defaultdict(list)
-    for h, r, t in train:
-        out_edges[h].append((r, t))
-        in_edges[t].append((r, h))
-    deg_values = list(deg.values())
-    HUB_CAP = max(80, int(np.percentile(deg_values, 99.5))) if deg_values else 80
+    # ---------- 紧凑 CSR 索引（零百万级 Python 邻接字典） ----------
+    out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
+    eval_ptr, eval_dst, eval_rel, eval_sp = _build_eval_csr(VA, TE, NE)
+    del ALL, VA, TE
 
-    cand_ents = [e for e in ents if 4 <= deg[e] <= HUB_CAP]
-    if not cand_ents:
-        cand_ents = ents
-    seed = None
-    rel_div = collections.defaultdict(set)
-    cand_set = set(cand_ents)
-    for h, r, t in train:
-        if h in cand_set:
-            rel_div[h].add(r)
-        if t in cand_set:
-            rel_div[t].add(r)
-    # 自动选种子：关系种类多、度数适中，并且尽量让抽出的 2 跳子图不过密
-    def nbrs(e):
-        return [(r, t) for r, t in out_edges.get(e, [])] + [(r, h) for r, h in in_edges.get(e, [])]
+    HUB_CAP = max(80, int(np.percentile(deg_arr, 99.5))) if NE else 80
 
-    def build_sub(seed_e, max_nodes=62):
-        S = {seed_e}
+    # 向量化计算每个实体的关系多样性，用于自动挑种子
+    if len(TR) > 0 and NR > 0 and NE * NR < 10**17:
+        nr64 = np.int64(NR)
+        er_keys = np.unique(np.concatenate([
+            TR[:, 0].astype(np.int64) * nr64 + TR[:, 1].astype(np.int64),
+            TR[:, 2].astype(np.int64) * nr64 + TR[:, 1].astype(np.int64),
+        ]))
+        rel_div = np.bincount((er_keys // nr64).astype(np.int32), minlength=NE)
+        del er_keys
+    else:
+        rel_div = np.zeros(NE, dtype=np.int32)
+
+    cand_idx = np.where((deg_arr >= 4) & (deg_arr <= HUB_CAP))[0]
+    if len(cand_idx) > 0:
+        scores_c = rel_div[cand_idx].astype(np.float64) * np.log1p(deg_arr[cand_idx]) + 0.001 * deg_arr[cand_idx]
+        n_trials = min(len(cand_idx), 16 if len(TR) > 400_000 else 28)
+        top_part = np.argpartition(-scores_c, n_trials - 1)[:n_trials]
+        trials = cand_idx[top_part[np.argsort(-scores_c[top_part])]].tolist()
+    else:
+        trials = ents_by_deg[: min(20, NE)].tolist()
+
+    def build_sub_csr(seed_u, max_nodes=62):
+        S = {seed_u}
         byrel = collections.defaultdict(list)
-        for r, o in nbrs(seed_e):
-            if o != seed_e and deg[o] <= HUB_CAP:
-                byrel[r].append(o)
+        for k in range(int(out_ptr[seed_u]), int(out_ptr[seed_u + 1])):
+            o = int(out_dst[k])
+            if o != seed_u and int(deg_arr[o]) <= HUB_CAP:
+                byrel[int(out_rel[k])].append(o)
+        for k in range(int(in_ptr[seed_u]), int(in_ptr[seed_u + 1])):
+            o = int(in_dst[k])
+            if o != seed_u and int(deg_arr[o]) <= HUB_CAP:
+                byrel[int(in_rel[k])].append(o)
         l1 = []
-        for r, lst in byrel.items():
-            lst = sorted(set(lst), key=lambda x: -deg[x])
-            l1 += lst[:4]
-        l1 = sorted(set(l1), key=lambda x: -deg[x])[:16]
+        for r_i, lst in byrel.items():
+            l1 += sorted(set(lst), key=lambda x: -int(deg_arr[x]))[:4]
+        l1 = sorted(set(l1), key=lambda x: -int(deg_arr[x]))[:16]
         S.update(l1)
         cand = collections.Counter()
         for o in l1:
-            for r, x in nbrs(o):
-                if x not in S and x != seed_e and deg[x] <= HUB_CAP:
+            for k in range(int(out_ptr[o]), int(out_ptr[o + 1])):
+                x = int(out_dst[k])
+                if x not in S and x != seed_u and int(deg_arr[x]) <= HUB_CAP:
                     cand[x] += 1
-        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg[kv[0]]))[: max(0, max_nodes - len(S))]]
+            for k in range(int(in_ptr[o]), int(in_ptr[o + 1])):
+                x = int(in_dst[k])
+                if x not in S and x != seed_u and int(deg_arr[x]) <= HUB_CAP:
+                    cand[x] += 1
+        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg_arr[kv[0]])))[: max(0, max_nodes - len(S))]]
         S.update(l2)
-        hop = {seed_e: 0}
+        hop = {seed_u: 0}
         for o in l1:
             hop.setdefault(o, 1)
         for x in l2:
             hop.setdefault(x, 2)
         pe = collections.OrderedDict()
-        for h, r, t in train:
-            if h in S and t in S and h != t:
-                k = (h, t) if h < t else (t, h)
-                pe.setdefault(k, []).append((h, r, t))
-        merged = []
-        for ts in pe.values():
-            seen_t = set()
-            uniq = []
-            for x in ts:
-                if x not in seen_t:
-                    seen_t.add(x)
-                    uniq.append(x)
-            h0, r0, t0 = uniq[0]
-            rels = [{"r": _short_rel(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
-            merged.append((h0, r0, t0, rels))
-        return S, hop, merged
+        for u in S:
+            for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+                v = int(out_dst[k])
+                if v in S and u != v:
+                    key = (u, v) if u < v else (v, u)
+                    pe.setdefault(key, []).append((u, int(out_rel[k]), v))
+        return S, hop, pe
 
-    if cand_set:
-        ranked = sorted(cand_set, key=lambda e: -(len(rel_div[e]) * math.log1p(deg[e]) + 0.001 * deg[e]))
-    else:
-        ranked = list(ents)[:20]
-    trials = ranked[: 12 if len(train) > 400_000 else 28]
     best = None
     for cseed in trials:
-        S_, hop_, E_ = build_sub(cseed, 62)
-        n_, m_ = len(S_), len(E_)
+        S_, hop_, pe_ = build_sub_csr(cseed, 62)
+        n_, m_ = len(S_), len(pe_)
         ratio = m_ / max(1, n_)
         ok = n_ >= 28 and ratio <= 5.0
-        score = (ok, -abs(ratio - 1.8) if ok else -ratio, len(rel_div[cseed]), deg[cseed])
+        score = (ok, -abs(ratio - 1.8) if ok else -ratio, int(rel_div[cseed]), int(deg_arr[cseed]))
         if best is None or score > best[0]:
-            best = (score, cseed, S_, hop_, E_)
-    _, seed, sub_set, hop, sel_edges = best
+            best = (score, cseed, S_, hop_, pe_)
+    _, seed_u, sub_ids, hop_ids, sel_pe = best
+    seed = i2e[seed_u]
 
     SG = nx.Graph()
-    SG.add_nodes_from(sub_set)
-    for h, r, t, _ in sel_edges:
-        SG.add_edge(h, t)
-    comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_set) > 1 else [{e} for e in sub_set]
-    comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
+    SG.add_nodes_from(sub_ids)
+    for u, v in sel_pe.keys():
+        SG.add_edge(u, v)
+    comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_ids) > 1 else [{u} for u in sub_ids]
+    comm_of = {u: ci for ci, c in enumerate(comms) for u in c}
 
     TYPE_ORDER = ["中心实体", "1 跳邻居", "2 跳邻居"]
-    node_list = sorted(sub_set, key=lambda e: (hop.get(e, 2), -SG.degree(e), ename(e)))
-    nidx = {e: i for i, e in enumerate(node_list)}
+    node_list = sorted(sub_ids, key=lambda u: (hop_ids.get(u, 2), -SG.degree(u), names_list[u]))
+    nidx = {u: i for i, u in enumerate(node_list)}
     nodes = []
-    for e in node_list:
-        t = hop.get(e, 2)
-        d = SG.degree(e)
+    for u in node_list:
+        t = hop_ids.get(u, 2)
+        d = SG.degree(u)
         r = 13.0 if t == 0 else round(min(11.0, 4.2 + math.sqrt(d) * 1.45), 1)
-        nd = {"id": e, "n": ename(e), "t": TYPE_ORDER[t], "c": comm_of.get(e, 0), "d": d, "g": deg[e],
-              "r": r, "lbl": (t <= 1) or (d >= 4)}
-        nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "rt": r, "full": r, "rels": rels} for h, r, t, rels in sel_edges]
-    eval_links = []
-    seen_ev = set()
-    for sp_name, sp_data in (("test", test), ("valid", valid)):
-        for h, r, t in sp_data:
-            if h in sub_set and t in sub_set and h != t and (h, r, t) not in seen_ev:
-                seen_ev.add((h, r, t))
-                eval_links.append({"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "full": r, "split": sp_name})
-                if len(eval_links) >= 80:
-                    break
-        if len(eval_links) >= 80:
-            break
+        nodes.append({"id": i2e[u], "n": names_list[u], "t": TYPE_ORDER[t], "c": comm_of.get(u, 0),
+                      "d": d, "g": int(deg_arr[u]), "r": r, "lbl": (t <= 1) or (d >= 4)})
+
+    links = []
+    for ts in sel_pe.values():
+        seen_t, uniq = set(), []
+        for x in ts:
+            if x not in seen_t:
+                seen_t.add(x)
+                uniq.append(x)
+        h0, r0, t0 = uniq[0]
+        r0_s = i2r[r0]
+        rels_out = [{"r": _short_rel(i2r[rr]), "full": i2r[rr], "dir": 1 if hh == h0 else -1} for hh, rr, tt in uniq]
+        links.append({"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0_s), "rt": r0_s, "full": r0_s, "rels": rels_out})
+
+    eval_links = _collect_eval_from_csr(sub_ids, eval_ptr, eval_dst, eval_rel, eval_sp, i2r, nidx, limit=80)
     raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
     comm_sizes = [len(c) for c in comms]
     graph_desc = (
-        f"种子实体是 <b>{html.escape(ename(seed))}</b>（按「关系种类多、度数适中」自动选出，避开巨型枢纽）：先取它的一跳邻居（按关系抽取），"
+        f"种子实体是 <b>{html.escape(names_list[seed_u])}</b>（按「关系种类多、度数适中」自动选出，避开巨型枢纽）：先取它的一跳邻居（按关系抽取），"
         f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
         f"<b>{len(comms)}</b> 个 Louvain 社区"
         + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 
-    # ---------- 全图 Louvain + 结构投影 ----------
-    train_edges_und = list({(h, t) if h < t else (t, h) for h, r, t in train if h != t})
-    n_train_edges = len(train_edges_und)
+    # ---------- 全图 Louvain + 结构投影（向量化核心抽样 + CSR 特征构造） ----------
+    train_deg = (
+        (np.bincount(TR[:, 0], minlength=NE) + np.bincount(TR[:, 2], minlength=NE)).astype(np.int32)
+        if len(TR) else np.zeros(NE, dtype=np.int32)
+    )
+    u_all, v_all = dedup_undirected_edges(TR, NE)
+    n_train_edges = len(u_all)
     partial_note = None
     Gl = nx.Graph()
-    Gl.add_nodes_from(ents)
     if n_train_edges <= 450_000:
-        Gl.add_edges_from(train_edges_und)
-        comm_nodes = ents
+        Gl.add_nodes_from(range(NE))
+        Gl.add_edges_from(zip(u_all.tolist(), v_all.tolist()))
+        comm_nodes = list(range(NE))
     else:
-        keep = set(sorted(ents, key=lambda e: -deg[e])[:30000])
-        Gl.add_edges_from((a, b) for a, b in train_edges_und if a in keep and b in keep)
-        comm_nodes = [e for e in ents if e in keep]
-        partial_note = f"数据较大（{n_train_edges:,} 条训练边），社区只在度数最高的 30,000 个实体上计算，散点也只展示这些实体。"
+        core_cap = 30_000
+        keep_ids = ents_by_deg[: min(NE, core_cap)]
+        keep_mask = np.zeros(NE, dtype=bool)
+        keep_mask[keep_ids] = True
+        m_core = keep_mask[u_all] & keep_mask[v_all]
+        if int(m_core.sum()) > 500_000 and NE > 15_000:
+            core_cap = 15_000
+            keep_ids = ents_by_deg[:core_cap]
+            keep_mask[:] = False
+            keep_mask[keep_ids] = True
+            m_core = keep_mask[u_all] & keep_mask[v_all]
+        Gl.add_nodes_from(keep_ids.tolist())
+        Gl.add_edges_from(zip(u_all[m_core].tolist(), v_all[m_core].tolist()))
+        comm_nodes = keep_ids.tolist()
+        partial_note = f"数据较大（{n_train_edges:,} 条训练边），社区只在度数最高的 {len(keep_ids):,} 个实体上计算，散点也只展示这些实体。"
+    del u_all, v_all
+
     try:
         full_comms = sorted(nx.community.louvain_communities(Gl, seed=42, resolution=1.0), key=len, reverse=True)
     except Exception:
         full_comms = [set(comm_nodes)]
     TOPN = min(8, len(full_comms))
-    comm_idx = {}
+    comm_idx = np.full(NE, -1, dtype=np.int32)
     for ci, c in enumerate(full_comms):
-        for e in c:
-            comm_idx[e] = ci
+        for u in c:
+            comm_idx[u] = ci
 
     rng = random.Random(7)
     PER, REST = 90, 60
-    train_deg = collections.Counter()
-    for h, r, t in train:
-        train_deg[h] += 1
-        train_deg[t] += 1
     sample = []
     for ci in range(TOPN):
         mem = list(full_comms[ci])
         if len(mem) <= PER:
             sample.extend(mem)
         else:
-            top = sorted(mem, key=lambda x: -train_deg[x])[: PER // 2]
+            top = sorted(mem, key=lambda x: -int(train_deg[x]))[: PER // 2]
             top_set = set(top)
             rest = [x for x in mem if x not in top_set]
             sample.extend(top + rng.sample(rest, min(PER - len(top), len(rest))))
-    others = [e for e, ci in comm_idx.items() if ci >= TOPN]
+    others = np.where(comm_idx >= TOPN)[0].tolist()
     if others:
         sample.extend(rng.sample(others, min(REST, len(others))))
     sample = list(dict.fromkeys(sample))
@@ -931,42 +1004,47 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     comm_names = {}
     for ci in range(TOPN):
         mem = list(full_comms[ci])
-        top = sorted(mem, key=lambda x: -train_deg[x])[:2]
-        nm = " · ".join(ellipsis(ename(x), 20) for x in top)
+        top = sorted(mem, key=lambda x: -int(train_deg[x]))[:2]
+        nm = " · ".join(ellipsis(names_list[x], 20) for x in top)
         comm_names[ci] = ellipsis(nm, 48)
 
-    # 结构特征：关系类型画像（前 24 种关系上的边占比）+ 度数 / 多样性 / 邻居度数
-    top_rels_train = [r for r, _ in collections.Counter(r for h, r, t in train).most_common(24)]
-    ridx = {r: i for i, r in enumerate(top_rels_train)}
-    KR = len(top_rels_train)
-    prof = {e: np.zeros(KR, dtype=np.float32) for e in sample}
-    rel_seen = {e: set() for e in sample}
-    nbr_deg_sum = collections.Counter()
-    nbr_cnt = collections.Counter()
-    for h, r, t in train:
-        ri = ridx.get(r)
-        if h in prof:
-            if ri is not None:
-                prof[h][ri] += 1
-            rel_seen[h].add(r)
-            nbr_deg_sum[h] += train_deg[t]
-            nbr_cnt[h] += 1
-        if t in prof:
-            if ri is not None:
-                prof[t][ri] += 1
-            rel_seen[t].add(r)
-            nbr_deg_sum[t] += train_deg[h]
-            nbr_cnt[t] += 1
+    # 结构特征（直接按 CSR 读取 ~780 个采样点邻边，耗时 < 5ms）
+    top_r_tr = np.argsort(-rel_freq, kind="stable")[:24].tolist()
+    top_r_tr = [ri for ri in top_r_tr if rel_freq[ri] > 0]
+    r_slot = np.full(max(1, NR), -1, dtype=np.int32)
+    for slot, ri in enumerate(top_r_tr):
+        r_slot[ri] = slot
+    KR = len(top_r_tr)
+
     pts = []
     if len(sample) >= 3:
         F = np.zeros((len(sample), KR + 3), dtype=np.float32)
-        for i, e in enumerate(sample):
-            row = prof[e]
-            tot = float(train_deg[e]) or 1.0
-            F[i, :KR] = row / tot
-            F[i, KR] = math.log1p(train_deg[e])
-            F[i, KR + 1] = math.log1p(len(rel_seen[e]))
-            F[i, KR + 2] = math.log1p(nbr_deg_sum[e] / max(1, nbr_cnt[e]))
+        for i, u in enumerate(sample):
+            s1, e1 = int(out_ptr[u]), int(out_ptr[u + 1])
+            s2, e2 = int(in_ptr[u]), int(in_ptr[u + 1])
+            r_out = out_rel[s1:e1]
+            r_in = in_rel[s2:e2]
+            d_out = out_dst[s1:e1]
+            d_in = in_dst[s2:e2]
+            tot_u = float(train_deg[u]) or 1.0
+            if KR > 0:
+                if len(r_out):
+                    sl = r_slot[r_out]
+                    sl = sl[sl >= 0]
+                    if len(sl):
+                        F[i, :KR] += np.bincount(sl, minlength=KR)
+                if len(r_in):
+                    sl = r_slot[r_in]
+                    sl = sl[sl >= 0]
+                    if len(sl):
+                        F[i, :KR] += np.bincount(sl, minlength=KR)
+                F[i, :KR] /= tot_u
+            n_rel_u = len(set(r_out.tolist()) | set(r_in.tolist()))
+            nbr_cnt_u = len(d_out) + len(d_in)
+            nbr_sum_u = (int(train_deg[d_out].sum()) if len(d_out) else 0) + (int(train_deg[d_in].sum()) if len(d_in) else 0)
+            F[i, KR] = math.log1p(int(train_deg[u]))
+            F[i, KR + 1] = math.log1p(n_rel_u)
+            F[i, KR + 2] = math.log1p(nbr_sum_u / max(1, nbr_cnt_u))
         mu = F.mean(0)
         sd = F.std(0)
         sd[sd < 1e-8] = 1.0
@@ -986,10 +1064,10 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         np.fill_diagonal(sim_mat, -2.0)
         nn_k = min(5, max(0, len(sample) - 1))
         nn_idx = np.argsort(-sim_mat, axis=1)[:, :nn_k] if nn_k else np.empty((len(sample), 0), dtype=np.int64)
-        for i, e in enumerate(sample):
-            ci = comm_idx.get(e, TOPN)
+        for i, u in enumerate(sample):
+            ci = int(comm_idx[u])
             pts.append({"x": round(float(0.05 + 0.9 * XY[i, 0]), 4), "y": round(float(0.05 + 0.9 * XY[i, 1]), 4),
-                        "c": ci if ci < TOPN else -1, "d": train_deg[e], "n": ename(e), "m": e,
+                        "c": ci if 0 <= ci < TOPN else -1, "d": int(train_deg[u]), "n": names_list[u], "m": i2e[u],
                         "nn": [int(j) for j in nn_idx[i]]})
 
     scatter = {
@@ -998,7 +1076,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "dim": "hub-PCA", "per": PER, "rest": REST, "topn": TOPN, "note": partial_note,
     }
 
-    named = sum(1 for e in ents if e in names and names[e] != e)
+    named = sum(1 for u in range(NE) if names_list[u] != i2e[u]) if names else 0
     ent_note = f"已匹配 {named:,} 个实体名" if named else "未提供名称，直接显示原始 ID"
     split_lead = "未提供 valid / test：全部三元组按训练集统计" if only_unlabeled else "按 train / valid / test 划分统计"
 
@@ -1006,10 +1084,10 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     meta = {
         "dataset": dataset_name, "source": "用户上传", "paper": "—", "family": "—",
         "entities": NE, "relations": NR,
-        "triples": {"train": len(train), "valid": len(valid), "test": len(test)},
-        "avg_degree": round(sum(deg.values()) / NE, 2),
-        "median_degree": sorted(deg.values())[NE // 2],
-        "max_degree": maxd, "max_degree_ent": ename(max_ent),
+        "triples": {"train": len(TR), "valid": splits_js[1]["n"], "test": splits_js[2]["n"]},
+        "avg_degree": round(float(deg_arr.sum()) / max(1, NE), 2),
+        "median_degree": median_deg,
+        "max_degree": maxd, "max_degree_ent": names_list[max_ent_i] if NE else "",
         "named": named, "ent_note": ent_note, "rel_note": f"{NR:,} 种关系",
         "rel_cap": "按全量三元组计数；悬停可看训练集与全量的差异。",
         "deg_cap": "无向度：每作为头或尾出现一次记 1。双对数坐标下曲线接近直线，说明度分布呈重尾（少数枢纽连接大量实体）。",
@@ -1026,12 +1104,13 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "chips": [f"<b>{ds_esc}</b>", "用户上传", f"{NE:,} 实体 · {NR:,} 关系", split_lead, "本机服务解析 · 离线渲染"],
     }
 
+    min_rel_n = int(rel_freq[rel_freq > 0].min()) if (rel_freq > 0).any() else 0
     base = {
         "meta": meta,
         "splits": splits_js,
         "relations": {"top": top_rels_data, "cardinality": card_stats,
                       "max_rel": {"gloss": top_rels_data[0]["gloss"], "n": top_rels_data[0]["all"]} if top_rels_data else {"gloss": "—", "n": 0},
-                      "min_rel_n": min(rel_freq.values()) if rel_freq else 0},
+                      "min_rel_n": min_rel_n},
         "degree": {"ccdf": arr},
         "top_entities": top_ents_data,
         "components": {"count": len(comp_sizes), "largest": comp_sizes[0],
@@ -1041,23 +1120,22 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
                    "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_unseen,
                    "bad_rows": bad_rows},
         "diagnostics": diagnostics,
-        "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": ename(seed),
+        "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names_list[seed_u],
                   "desc": graph_desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": comm_sizes},
     }
-    eval_by_ent = collections.defaultdict(list)
-    for sp_name, sp_data in (("test", test), ("valid", valid)):
-        for h, r, t in sp_data:
-            if h != t:
-                eval_by_ent[h].append((h, r, t, sp_name))
-                eval_by_ent[t].append((h, r, t, sp_name))
     graph_index = {
         "task": "lp",
-        "ents": sorted(ents, key=lambda e: (-deg[e], ename(e))),
-        "names": {e: ename(e) for e in ents},
-        "deg": dict(deg),
-        "out_edges": dict(out_edges),
-        "in_edges": dict(in_edges),
-        "eval_by_ent": dict(eval_by_ent),
+        "n_triples": tri_total,
+        "i2e": i2e,
+        "e2i": e2i,
+        "i2r": i2r,
+        "names": names_list,
+        "has_names": bool(names),
+        "deg": deg_arr,
+        "ents_by_deg": ents_by_deg,
+        "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel,
+        "in_ptr": in_ptr, "in_dst": in_dst, "in_rel": in_rel,
+        "eval_ptr": eval_ptr, "eval_dst": eval_dst, "eval_rel": eval_rel, "eval_sp": eval_sp,
         "hub_cap": HUB_CAP,
     }
     return {"base": base, "scatter": scatter, "_index": graph_index}
@@ -1068,7 +1146,7 @@ def _load_names(spec):
     out = {}
     if name.endswith(".json"):
         try:
-            d = json.loads(spec["text"])
+            d = json.loads(_read_all_text(spec))
         except Exception:
             return {}
         if isinstance(d, dict):
@@ -1111,32 +1189,36 @@ ATTR_NT_RE = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(.*?)\s*\.\s*$')
 
 
 def _parse_ea_attrs(spec, side):
-    """解析 N-Triples 属性三元组或 3 列 TSV/CSV 属性三元组。"""
+    """解析 N-Triples 属性三元组或 3 列 TSV/CSV 属性三元组（流式读取）。"""
     n = 0
-    for l in spec["text"].splitlines():
-        if not l.strip():
-            continue
-        m = ATTR_NT_RE.match(l)
-        if m:
-            n += 1
-            eid = _resolve(side, m.group(1))
-            if eid is None:
+    with _open_text_iter(spec) as fh:
+        for raw in fh:
+            l = raw.rstrip("\r\n")
+            if not l.strip():
                 continue
-            prop = norm_uri(m.group(2))
-            val = m.group(3)
-            val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
-            val = val.replace('\\"', '"').replace("\\n", " ").strip()
-            side["attrs"][eid].append((prop, ellipsis(val, 120)))
-            continue
-        parts = split_fields(l, spec["sep"])
-        if len(parts) >= 3:
-            n += 1
-            eid = _resolve(side, parts[0])
-            if eid is None:
+            m = ATTR_NT_RE.match(l)
+            if m:
+                n += 1
+                eid = _resolve(side, m.group(1))
+                if eid is None:
+                    continue
+                prop = norm_uri(m.group(2))
+                val = m.group(3)
+                val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
+                val = val.replace('\\"', '"').replace("\\n", " ").strip()
+                if len(side["attrs"][eid]) < 8:
+                    side["attrs"][eid].append((prop, ellipsis(val, 120)))
                 continue
-            prop = norm_uri(parts[1]) or parts[1]
-            val = " ".join(parts[2:]).strip().strip('"')
-            side["attrs"][eid].append((prop, ellipsis(val, 120)))
+            parts = split_fields(l, spec["sep"])
+            if len(parts) >= 3:
+                n += 1
+                eid = _resolve(side, parts[0])
+                if eid is None:
+                    continue
+                prop = norm_uri(parts[1]) or parts[1]
+                val = " ".join(parts[2:]).strip().strip('"')
+                if len(side["attrs"][eid]) < 8:
+                    side["attrs"][eid].append((prop, ellipsis(val, 120)))
     return n
 
 
@@ -1598,7 +1680,7 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
 def _load_trans(spec):
     out = {}
     try:
-        d = json.loads(spec["text"])
+        d = json.loads(_read_all_text(spec))
     except Exception:
         return out
     if isinstance(d, dict):
@@ -1635,15 +1717,16 @@ def analyze(files, mapping=None, task=None, dataset_name=None):
 
 
 # ------------------------------------------------------------------
-# 全图动态探索：实体搜索 / 动态子图 / 展开邻居 / 最短推理路径
+# 全图动态探索：实体搜索 / 动态子图 / 展开邻居 / 最短推理路径（CSR 零字典拷贝）
 # ------------------------------------------------------------------
-def _merge_lp_induced(sub_set, out_edges, nidx):
+def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx):
     pe = collections.OrderedDict()
-    for h in sub_set:
-        for r, t in out_edges.get(h, ()):
-            if t in sub_set and h != t:
-                k = (h, t) if h < t else (t, h)
-                pe.setdefault(k, []).append((h, r, t))
+    for u in sub_ids:
+        for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+            v = int(out_dst[k])
+            if v in sub_ids and u != v:
+                key = (u, v) if u < v else (v, u)
+                pe.setdefault(key, []).append((u, int(out_rel[k]), v))
     links = []
     for ts in pe.values():
         seen_t, uniq = set(), []
@@ -1652,21 +1735,35 @@ def _merge_lp_induced(sub_set, out_edges, nidx):
                 seen_t.add(x)
                 uniq.append(x)
         h0, r0, t0 = uniq[0]
-        rels = [{"r": _short_rel(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
-        links.append({"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0), "rt": r0, "full": r0, "rels": rels})
+        r0_s = i2r[r0]
+        rels = [{"r": _short_rel(i2r[rr]), "full": i2r[rr], "dir": 1 if hh == h0 else -1} for hh, rr, tt in uniq]
+        links.append({"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0_s), "rt": r0_s, "full": r0_s, "rels": rels})
     return links
 
 
-def _collect_eval_from_index(sub_set, eval_by_ent, nidx, limit=80):
-    out, seen_e = [], set()
-    for e in sub_set:
-        for h, r, t, sp in eval_by_ent.get(e, ()):
-            if h in sub_set and t in sub_set and (h, r, t) not in seen_e:
-                seen_e.add((h, r, t))
-                out.append({"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "full": r, "split": sp})
-                if len(out) >= limit:
-                    return out
-    return out
+def _collect_eval_from_csr(sub_ids, eval_ptr, eval_dst, eval_rel, eval_sp, i2r, nidx, limit=80):
+    test_out, valid_out = [], []
+    seen_e = set()
+    for u in sub_ids:
+        for k in range(int(eval_ptr[u]), int(eval_ptr[u + 1])):
+            v = int(eval_dst[k])
+            if v not in sub_ids or u == v:
+                continue
+            r_i = int(eval_rel[k])
+            sp_c = int(eval_sp[k])
+            key = (u, r_i, v)
+            if key in seen_e:
+                continue
+            seen_e.add(key)
+            r_s = i2r[r_i]
+            item = {"s": nidx[u], "t": nidx[v], "r": _short_rel(r_s), "full": r_s, "split": "test" if sp_c == 0 else "valid"}
+            if sp_c == 0:
+                test_out.append(item)
+                if len(test_out) >= limit:
+                    return test_out
+            elif len(valid_out) < limit:
+                valid_out.append(item)
+    return (test_out + valid_out)[:limit]
 
 
 def search_entities(index, q, side="all", limit=20):
@@ -1675,22 +1772,33 @@ def search_entities(index, q, side="all", limit=20):
     if not index:
         return []
     if index["task"] == "lp":
-        names, deg = index["names"], index["deg"]
+        i2e = index["i2e"]
+        names = index["names"]
+        has_names = index.get("has_names", False)
+        deg = index["deg"]
         pref, sub = [], []
-        for e in index["ents"]:
-            nm = names.get(e, e)
+        if not q:
+            for u in index["ents_by_deg"][:limit].tolist():
+                pref.append({"id": i2e[u], "name": names[u], "deg": int(deg[u])})
+            return pref
+        for u in index["ents_by_deg"].tolist():
+            nm = names[u]
             lo = nm.lower()
-            eid_lo = e.lower()
-            if not q:
-                pref.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
-                if len(pref) >= limit:
-                    break
-            elif lo.startswith(q) or eid_lo.startswith(q):
-                pref.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
-            elif q in lo or q in eid_lo:
-                sub.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
-            if len(pref) >= limit:
-                break
+            if has_names:
+                eid_lo = i2e[u].lower()
+                if lo.startswith(q) or eid_lo.startswith(q):
+                    pref.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
+                    if len(pref) >= limit:
+                        break
+                elif len(sub) < limit and (q in lo or q in eid_lo):
+                    sub.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
+            else:
+                if lo.startswith(q):
+                    pref.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
+                    if len(pref) >= limit:
+                        break
+                elif len(sub) < limit and q in lo:
+                    sub.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
         return (pref + sub)[:limit]
 
     # EA search
@@ -1724,64 +1832,80 @@ def search_entities(index, q, side="all", limit=20):
 
 
 def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
-    names, deg = index["names"], index["deg"]
-    if seed not in deg:
+    e2i, names, deg = index["e2i"], index["names"], index["deg"]
+    seed_u = e2i.get(seed)
+    if seed_u is None:
         raise AnalyzeError(f"实体不存在：{seed}")
     hops = 1 if int(hops) <= 1 else 2
-    max_nodes = max(12, min(120, int(max_nodes or 62)))
-    out_edges, in_edges, hub_cap = index["out_edges"], index["in_edges"], index["hub_cap"]
+    max_nodes = max(12, min(300, int(max_nodes or 62)))
+    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
+    in_ptr, in_dst, in_rel = index["in_ptr"], index["in_dst"], index["in_rel"]
+    hub_cap = index["hub_cap"]
 
-    def nbrs(e):
-        return [(r, t) for r, t in out_edges.get(e, ())] + [(r, h) for r, h in in_edges.get(e, ())]
-
-    S = {seed}
+    S = {seed_u}
     byrel = collections.defaultdict(list)
-    for r, o in nbrs(seed):
-        if o != seed:
-            byrel[r].append(o)
+    for k in range(int(out_ptr[seed_u]), int(out_ptr[seed_u + 1])):
+        o = int(out_dst[k])
+        if o != seed_u:
+            byrel[int(out_rel[k])].append(o)
+    for k in range(int(in_ptr[seed_u]), int(in_ptr[seed_u + 1])):
+        o = int(in_dst[k])
+        if o != seed_u:
+            byrel[int(in_rel[k])].append(o)
+
     l1 = []
-    per_rel = 8 if hops == 1 else 4
-    for r, lst in byrel.items():
-        # 优先避开巨型枢纽，但如果没有普通邻居也保留
-        non_hub = [x for x in set(lst) if deg.get(x, 0) <= hub_cap]
-        pool = non_hub if non_hub else list(set(lst))
-        l1 += sorted(pool, key=lambda x: -deg.get(x, 0))[:per_rel]
-    l1_cap = max_nodes - 1 if hops == 1 else min(18, max_nodes - 1)
-    l1 = sorted(set(l1), key=lambda x: -deg.get(x, 0))[:l1_cap]
+    per_rel = max(8, max_nodes // 8) if hops == 1 else max(4, max_nodes // 14)
+    for r_i, lst in byrel.items():
+        uniq = set(lst)
+        non_hub = [x for x in uniq if int(deg[x]) <= hub_cap]
+        pool = non_hub if non_hub else list(uniq)
+        l1 += sorted(pool, key=lambda x: -int(deg[x]))[:per_rel]
+    l1_cap = max_nodes - 1 if hops == 1 else min(max(18, max_nodes // 3), max_nodes - 1)
+    l1 = sorted(set(l1), key=lambda x: -int(deg[x]))[:l1_cap]
     S.update(l1)
+
     l2 = []
     if hops >= 2 and len(S) < max_nodes:
         cand = collections.Counter()
         for o in l1:
-            for r, x in nbrs(o):
-                if x not in S and x != seed and deg.get(x, 0) <= hub_cap:
+            for k in range(int(out_ptr[o]), int(out_ptr[o + 1])):
+                x = int(out_dst[k])
+                if x not in S and x != seed_u and int(deg[x]) <= hub_cap:
                     cand[x] += 1
-        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: max(0, max_nodes - len(S))]]
+            for k in range(int(in_ptr[o]), int(in_ptr[o + 1])):
+                x = int(in_dst[k])
+                if x not in S and x != seed_u and int(deg[x]) <= hub_cap:
+                    cand[x] += 1
+        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg[kv[0]])))[: max(0, max_nodes - len(S))]]
         S.update(l2)
-    hop_map = {seed: 0}
+
+    hop_map = {seed_u: 0}
     for o in l1:
         hop_map.setdefault(o, 1)
     for x in l2:
         hop_map.setdefault(x, 2)
 
-    return _pack_lp_subgraph(index, S, hop_map, seed,
-                             f"动态子图（以 <b>{html.escape(names.get(seed, seed))}</b> 为种子，{hops} 跳邻域）")
+    return _pack_lp_subgraph(index, S, hop_map, seed_u,
+                             f"动态子图（以 <b>{html.escape(names[seed_u])}</b> 为种子，{hops} 跳邻域，上限 {max_nodes} 节点）")
 
 
-def _pack_lp_subgraph(index, sub_set, type_map, seed, desc_prefix, custom_types=None):
-    names, deg, out_edges = index["names"], index["deg"], index["out_edges"]
+def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_types=None):
+    i2e, i2r, names, deg = index["i2e"], index["i2r"], index["names"], index["deg"]
+    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
+
     SG = nx.Graph()
-    SG.add_nodes_from(sub_set)
-    for h in sub_set:
-        for r, t in out_edges.get(h, ()):
-            if t in sub_set and h != t:
-                SG.add_edge(h, t)
-    comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_set) > 1 else [{e} for e in sub_set]
-    comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
+    SG.add_nodes_from(sub_ids)
+    for u in sub_ids:
+        for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+            v = int(out_dst[k])
+            if v in sub_ids and u != v:
+                SG.add_edge(u, v)
+    comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_ids) > 1 else [{u} for u in sub_ids]
+    comm_of = {u: ci for ci, c in enumerate(comms) for u in c}
 
     if custom_types:
         type_order, graph_types = custom_types
-        node_list = sorted(sub_set, key=lambda e: (type_order.index(type_map.get(e, type_order[-1])), -SG.degree(e), names.get(e, e)))
+        node_list = sorted(sub_ids, key=lambda u: (type_order.index(type_map.get(u, type_order[-1])), -SG.degree(u), names[u]))
     else:
         type_order = ["中心实体", "1 跳邻居", "2 跳邻居", "扩展邻居"]
         graph_types = [
@@ -1790,128 +1914,215 @@ def _pack_lp_subgraph(index, sub_set, type_map, seed, desc_prefix, custom_types=
             {"name": "2 跳邻居", "color": "#0f766e"},
             {"name": "扩展邻居", "color": "#b45309"},
         ]
-        node_list = sorted(sub_set, key=lambda e: (type_map.get(e, 2) if isinstance(type_map.get(e, 2), int) else 3, -SG.degree(e), names.get(e, e)))
+        node_list = sorted(sub_ids, key=lambda u: (type_map.get(u, 2) if isinstance(type_map.get(u, 2), int) else 3, -SG.degree(u), names[u]))
 
-    nidx = {e: i for i, e in enumerate(node_list)}
+    nidx = {u: i for i, u in enumerate(node_list)}
+    dense_lbl_min = 6 if len(node_list) > 120 else 4
     nodes = []
-    for e in node_list:
-        raw_t = type_map.get(e, 2)
+    for u in node_list:
+        raw_t = type_map.get(u, 2)
         t_lbl = raw_t if isinstance(raw_t, str) else type_order[min(raw_t, len(type_order) - 1)]
-        d = SG.degree(e)
-        is_center = (e == seed) or t_lbl in ("中心实体", "起点", "终点")
+        d = SG.degree(u)
+        is_center = (u == seed_u) or t_lbl in ("中心实体", "起点", "终点")
         r = 13.0 if is_center else round(min(11.0, 4.2 + math.sqrt(d) * 1.45), 1)
-        nodes.append({"id": e, "n": names.get(e, e), "t": t_lbl, "c": comm_of.get(e, 0),
-                      "d": d, "g": deg.get(e, 0), "r": r, "lbl": is_center or (t_lbl in ("1 跳邻居", "扩展邻居", "路径节点")) or (d >= 4)})
-    links = _merge_lp_induced(sub_set, out_edges, nidx)
-    eval_links = _collect_eval_from_index(sub_set, index["eval_by_ent"], nidx)
+        show_lbl = is_center or (t_lbl in ("路径节点", "扩展邻居")) or (t_lbl == "1 跳邻居" and len(node_list) <= 120) or (d >= dense_lbl_min)
+        nodes.append({"id": i2e[u], "n": names[u], "t": t_lbl, "c": comm_of.get(u, 0),
+                      "d": d, "g": int(deg[u]), "r": r, "lbl": show_lbl})
+    links = _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx)
+    eval_links = _collect_eval_from_csr(
+        sub_ids, index["eval_ptr"], index["eval_dst"], index["eval_rel"], index["eval_sp"], i2r, nidx
+    )
     raw_tris = sum(len(l["rels"]) for l in links)
     desc = (f"{desc_prefix}：共 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tris}</b> 条训练集三元组）、"
             f"<b>{len(comms)}</b> 个社区" + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边。" if eval_links else "。"))
-    return {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names.get(seed, seed),
+    return {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": i2e[seed_u], "seed_name": names[seed_u],
             "desc": desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": [len(c) for c in comms]}
 
 
 def expand_lp_node(index, node_id, existing_ids, limit=15):
-    deg, out_edges, in_edges = index["deg"], index["out_edges"], index["in_edges"]
-    if node_id not in deg:
+    e2i, deg, names = index["e2i"], index["deg"], index["names"]
+    out_ptr, out_dst = index["out_ptr"], index["out_dst"]
+    in_ptr, in_dst = index["in_ptr"], index["in_dst"]
+    node_u = e2i.get(node_id)
+    if node_u is None:
         raise AnalyzeError(f"实体不存在：{node_id}")
-    limit = max(1, min(40, int(limit or 15)))
-    S = {e for e in (existing_ids or []) if e in deg}
-    S.add(node_id)
-    if len(S) >= 140:
-        raise AnalyzeError("当前子图节点已达 140 个上限，建议改用「以此节点为种子」重新聚焦。")
+    limit = max(1, min(60, int(limit or 15)))
+    S = {e2i[e] for e in (existing_ids or []) if e in e2i}
+    S.add(node_u)
+    MAX_EXPAND_NODES = 300
+    if len(S) >= MAX_EXPAND_NODES:
+        raise AnalyzeError(f"当前子图节点已达 {MAX_EXPAND_NODES} 个上限，建议改用「以此节点为种子」重新聚焦。")
     cands = collections.Counter()
-    for r, o in out_edges.get(node_id, ()):
+    for k in range(int(out_ptr[node_u]), int(out_ptr[node_u + 1])):
+        o = int(out_dst[k])
         if o not in S:
             cands[o] += 1
-    for r, o in in_edges.get(node_id, ()):
+    for k in range(int(in_ptr[node_u]), int(in_ptr[node_u + 1])):
+        o = int(in_dst[k])
         if o not in S:
             cands[o] += 1
-    add = [x for x, _ in sorted(cands.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: min(limit, 140 - len(S))]]
-    type_map = {e: (0 if e == node_id else 1) for e in S}
+    add = [x for x, _ in sorted(cands.items(), key=lambda kv: (-kv[1], -int(deg[kv[0]])))[: min(limit, MAX_EXPAND_NODES - len(S))]]
+    type_map = {u: (0 if u == node_u else 1) for u in S}
     for x in add:
         S.add(x)
         type_map[x] = 3
-    names = index["names"]
     return {
         "added": len(add),
-        "graph": _pack_lp_subgraph(index, S, type_map, node_id,
-                                   f"按需展开 <b>{html.escape(names.get(node_id, node_id))}</b>（新加入 {len(add)} 个邻居）"),
+        "graph": _pack_lp_subgraph(index, S, type_map, node_u,
+                                   f"按需展开 <b>{html.escape(names[node_u])}</b>（新加入 {len(add)} 个邻居）"),
     }
 
 
 def find_lp_paths(index, src, dst, max_hops=4):
-    names, deg, out_edges, in_edges = index["names"], index["deg"], index["out_edges"], index["in_edges"]
-    if src not in deg or dst not in deg:
+    e2i, i2e, i2r, names = index["e2i"], index["i2e"], index["i2r"], index["names"]
+    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
+    in_ptr, in_dst, in_rel = index["in_ptr"], index["in_dst"], index["in_rel"]
+    src_u = e2i.get(src)
+    dst_u = e2i.get(dst)
+    if src_u is None or dst_u is None:
         raise AnalyzeError("起点或终点实体不存在。")
-    if src == dst:
+    if src_u == dst_u:
         raise AnalyzeError("起点与终点不能为同一实体。")
     max_hops = max(1, min(5, int(max_hops or 4)))
 
-    # BFS 找最短跳数（无向，支持反向推理边）
-    def adj(e):
-        out = {}
-        for r, t in out_edges.get(e, ()):
-            if t != e and t not in out:
-                out[t] = (r, 1)
-        for r, h in in_edges.get(e, ()):
-            if h != e and h not in out:
-                out[h] = (r, -1)
-        return out
+    # 双向 BFS（基于 CSR，百万边图上毫秒级找到最短推理路径）
+    dist_f = {src_u: 0}
+    dist_b = {dst_u: 0}
+    par_f = collections.defaultdict(list)  # v -> [(u, r_i, dir_u_to_v)]
+    par_b = collections.defaultdict(list)  # v -> [(u_next_toward_dst, r_i, dir_v_to_u)]
+    front_f = {src_u}
+    front_b = {dst_u}
+    step_f = 0
+    step_b = 0
+    meet = set()
+    MAX_VISIT = 150_000
 
-    dist_s = {src: 0}
-    parents = collections.defaultdict(list)
-    q = collections.deque([src])
-    found_len = None
-    while q:
-        u = q.popleft()
-        du = dist_s[u]
-        if found_len is not None and du >= found_len:
-            continue
-        if du >= max_hops:
-            continue
-        for v, (r, dr) in adj(u).items():
-            if v not in dist_s:
-                dist_s[v] = du + 1
-                parents[v].append((u, r, dr))
-                if v == dst:
-                    found_len = du + 1
-                elif du + 1 < max_hops:
-                    q.append(v)
-            elif dist_s[v] == du + 1 and len(parents[v]) < 6:
-                parents[v].append((u, r, dr))
+    while front_f and front_b and (step_f + step_b) < max_hops:
+        if len(dist_f) + len(dist_b) > MAX_VISIT:
+            break
+        if len(front_f) <= len(front_b):
+            step_f += 1
+            nxt = set()
+            for u in front_f:
+                seen_v = set()
+                for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+                    v = int(out_dst[k])
+                    if v == u or v in seen_v:
+                        continue
+                    seen_v.add(v)
+                    if v not in dist_f:
+                        dist_f[v] = step_f
+                        nxt.add(v)
+                        par_f[v].append((u, int(out_rel[k]), 1))
+                    elif dist_f[v] == step_f and len(par_f[v]) < 6:
+                        par_f[v].append((u, int(out_rel[k]), 1))
+                for k in range(int(in_ptr[u]), int(in_ptr[u + 1])):
+                    v = int(in_dst[k])
+                    if v == u or v in seen_v:
+                        continue
+                    seen_v.add(v)
+                    if v not in dist_f:
+                        dist_f[v] = step_f
+                        nxt.add(v)
+                        par_f[v].append((u, int(in_rel[k]), -1))
+                    elif dist_f[v] == step_f and len(par_f[v]) < 6:
+                        par_f[v].append((u, int(in_rel[k]), -1))
+            front_f = nxt
+            hit = front_f & dist_b.keys()
+            if hit:
+                meet = hit
+                break
+        else:
+            step_b += 1
+            nxt = set()
+            for u in front_b:
+                seen_v = set()
+                # v -> u（u 的入边），沿路径 v -> u 方向为 +1
+                for k in range(int(in_ptr[u]), int(in_ptr[u + 1])):
+                    v = int(in_dst[k])
+                    if v == u or v in seen_v:
+                        continue
+                    seen_v.add(v)
+                    if v not in dist_b:
+                        dist_b[v] = step_b
+                        nxt.add(v)
+                        par_b[v].append((u, int(in_rel[k]), 1))
+                    elif dist_b[v] == step_b and len(par_b[v]) < 6:
+                        par_b[v].append((u, int(in_rel[k]), 1))
+                # u -> v（u 的出边），沿路径 v -> u 方向为 -1
+                for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
+                    v = int(out_dst[k])
+                    if v == u or v in seen_v:
+                        continue
+                    seen_v.add(v)
+                    if v not in dist_b:
+                        dist_b[v] = step_b
+                        nxt.add(v)
+                        par_b[v].append((u, int(out_rel[k]), -1))
+                    elif dist_b[v] == step_b and len(par_b[v]) < 6:
+                        par_b[v].append((u, int(out_rel[k]), -1))
+            front_b = nxt
+            hit = front_b & dist_f.keys()
+            if hit:
+                meet = hit
+                break
 
-    if found_len is None:
+    if not meet:
         return {"found": False, "length": None, "paths": [], "graph": None}
 
-    # 回溯最多 5 条最短路径
+    found_len = step_f + step_b
+
+    def _mk_step(u, v, r_i, dr):
+        r_s = i2r[r_i]
+        return {"s": i2e[u], "s_name": names[u], "t": i2e[v], "t_name": names[v],
+                "r": _short_rel(r_s), "full": r_s, "dir": dr}
+
+    def _back_f(cur, acc, out_list, cap):
+        if len(out_list) >= cap:
+            return
+        if cur == src_u:
+            out_list.append(list(reversed(acc)))
+            return
+        for prev, r_i, dr in par_f[cur]:
+            _back_f(prev, acc + [_mk_step(prev, cur, r_i, dr)], out_list, cap)
+
+    def _back_b(cur, acc, out_list, cap):
+        if len(out_list) >= cap:
+            return
+        if cur == dst_u:
+            out_list.append(list(acc))
+            return
+        for nxt_u, r_i, dr in par_b[cur]:
+            _back_b(nxt_u, acc + [_mk_step(cur, nxt_u, r_i, dr)], out_list, cap)
+
     paths = []
-
-    def backtrack(cur, acc):
+    for m in sorted(meet)[:8]:
         if len(paths) >= 5:
-            return
-        if cur == src:
-            paths.append(list(reversed(acc)))
-            return
-        for prev, r, dr in parents[cur]:
-            backtrack(prev, acc + [{"s": prev, "s_name": names.get(prev, prev),
-                                    "t": cur, "t_name": names.get(cur, cur),
-                                    "r": _short_rel(r), "full": r, "dir": dr}])
+            break
+        prefs, suffs = [], []
+        _back_f(m, [], prefs, 5)
+        _back_b(m, [], suffs, 5)
+        for pr in prefs:
+            for sf in suffs:
+                paths.append(pr + sf)
+                if len(paths) >= 5:
+                    break
+            if len(paths) >= 5:
+                break
 
-    backtrack(dst, [])
-    sub_set = {src, dst}
+    sub_ids = {src_u, dst_u}
     for p in paths:
         for step in p:
-            sub_set.add(step["s"])
-            sub_set.add(step["t"])
-    type_map = {e: "路径节点" for e in sub_set}
-    type_map[src] = "起点"
-    type_map[dst] = "终点"
+            sub_ids.add(e2i[step["s"]])
+            sub_ids.add(e2i[step["t"]])
+    type_map = {u: "路径节点" for u in sub_ids}
+    type_map[src_u] = "起点"
+    type_map[dst_u] = "终点"
     custom_types = (["起点", "终点", "路径节点"],
                     [{"name": "起点", "color": "#111827"}, {"name": "终点", "color": "#b45309"}, {"name": "路径节点", "color": "#1d4ed8"}])
     g = _pack_lp_subgraph(
-        index, sub_set, type_map, src,
-        f"最短推理路径：<b>{html.escape(names.get(src, src))}</b> → <b>{html.escape(names.get(dst, dst))}</b>（{found_len} 跳，展示 {len(paths)} 条）",
+        index, sub_ids, type_map, src_u,
+        f"最短推理路径：<b>{html.escape(names[src_u])}</b> → <b>{html.escape(names[dst_u])}</b>（{found_len} 跳，展示 {len(paths)} 条）",
         custom_types=custom_types,
     )
     return {"found": True, "length": found_len, "paths": paths, "graph": g}
@@ -2055,8 +2266,7 @@ def build_ea_subgraph_from_index(index, seed_id, side="A", max_side=18):
     return {"nodes": nodes, "links": links, "align": align, "desc": desc, "seedA": sa, "seedB": sb, "n_align_total": len(a2b)}
 
 
-# ---- 内置示例（读取仓库 data/ 下的公开数据集） ----
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ---- 内置示例（直接流式读取仓库 data/ 下的公开数据集） ----
 
 
 def example_payload(name):
@@ -2068,11 +2278,11 @@ def example_payload(name):
         for sp in ("train", "valid", "test"):
             p = os.path.join(d, f"{sp}.txt")
             if os.path.exists(p):
-                files.append({"name": f"{sp}.txt", "text": open(p, encoding="utf-8").read()})
+                files.append({"name": f"{sp}.txt", "path": p})
                 mapping[f"{sp}.txt"] = "lp_" + sp
         nm = os.path.join(data_dir, "FB15k_mid2name.txt")
         if os.path.exists(nm):
-            files.append({"name": "names.tsv", "text": open(nm, encoding="utf-8").read()})
+            files.append({"name": "names.tsv", "path": nm})
             mapping["names.tsv"] = "names"
         return files, mapping, "lp", "FB15k-237（示例）"
     if name == "dbp15k_zh":
@@ -2088,7 +2298,7 @@ def example_payload(name):
         ]:
             p = os.path.join(base_dir, fn)
             if os.path.exists(p):
-                files.append({"name": fn, "text": open(p, encoding="utf-8").read()})
+                files.append({"name": fn, "path": p})
                 mapping[fn] = role
         return files, mapping, "ea", "DBP15K（ZH-EN 示例）"
     raise AnalyzeError(f"未知示例：{name}")
