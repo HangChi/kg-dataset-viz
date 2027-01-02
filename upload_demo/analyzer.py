@@ -6,7 +6,7 @@
   analyze(files, mapping, task)   -> 与现有页面模板兼容的结果 JSON
 """
 from array import array
-import os, re, io, csv, sys, html, json, math, base64, zipfile, random, contextlib, collections, urllib.parse, unicodedata
+import gzip, os, re, io, csv, sys, html, json, math, base64, zipfile, random, contextlib, collections, urllib.parse, unicodedata
 
 import numpy as np
 import networkx as nx
@@ -106,15 +106,69 @@ def jaccard(a, b):
 # 展开上传内容（支持磁盘流式 path 与传统内存 text / b64 zip）
 # ------------------------------------------------------------------
 MAX_TEXT_BYTES = 1536 * 1024 * 1024  # 解压 / 文本总量上限（1.5GB，支持百万级数据集）
+NT_REL_RE = re.compile(r'^\s*(<[^>]+>|_:\S+)\s+(<[^>]+>)\s+(<[^>]+>|_:\S+)\s*(?:<[^>]+>\s*)?\.\s*$')
+
+
+def _is_gzip_file(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"\x1f\x8b"
+    except OSError:
+        return False
+
+
+def _detect_encoding_bytes(sample: bytes) -> str:
+    """自动识别 UTF-8 / UTF-8 BOM / GB18030(GBK)，避免中文 GBK 数据静默丢字。"""
+    if not sample:
+        return "utf-8-sig"
+    if sample.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    for trim in range(4):
+        chunk = sample if trim == 0 else sample[:-trim]
+        try:
+            chunk.decode("utf-8", errors="strict")
+            return "utf-8-sig"
+        except UnicodeDecodeError:
+            continue
+    for trim in range(4):
+        chunk = sample if trim == 0 else sample[:-trim]
+        try:
+            chunk.decode("gb18030", errors="strict")
+            return "gb18030"
+        except UnicodeDecodeError:
+            continue
+    return "utf-8-sig"
+
+
+def _detect_encoding_file(path: str, is_gz: bool = False) -> str:
+    try:
+        opener = gzip.open if is_gz else open
+        with opener(path, "rb") as fh:
+            sample = fh.read(65536)
+        return _detect_encoding_bytes(sample)
+    except Exception:
+        return "utf-8-sig"
 
 
 @contextlib.contextmanager
 def _open_text_iter(spec):
-    """按行流式读取文件（磁盘文件逐行流式读，内存文本惰性 StringIO 读）。"""
+    """按行流式读取文件（自动兼容磁盘普通文件、.gz 压缩文件、UTF-8/GB18030 编码与内存文本）。"""
     path = spec.get("path")
     if path:
-        with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
-            yield fh
+        is_gz = spec.get("is_gz")
+        if is_gz is None:
+            is_gz = _is_gzip_file(path)
+            spec["is_gz"] = is_gz
+        enc = spec.get("encoding")
+        if not enc:
+            enc = _detect_encoding_file(path, is_gz=is_gz)
+            spec["encoding"] = enc
+        if is_gz:
+            with gzip.open(path, "rt", encoding=enc, errors="ignore") as fh:
+                yield fh
+        else:
+            with open(path, "r", encoding=enc, errors="ignore") as fh:
+                yield fh
     else:
         yield io.StringIO((spec.get("text") or "").lstrip("\ufeff"))
 
@@ -126,26 +180,33 @@ def _read_all_text(spec, max_bytes=64 * 1024 * 1024):
         sz = os.path.getsize(path)
         if sz > max_bytes:
             raise AnalyzeError(f"{spec.get('name', '文件')} 过大（> {max_bytes // 1024 // 1024}MB），无法作为 JSON 一次性解析。")
-        with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
+        with _open_text_iter(spec) as fh:
             return fh.read()
     return (spec.get("text") or "").lstrip("\ufeff")
 
 
 def _count_lines(f):
-    """快速统计行数：磁盘文件按 256KB 二进制块计数，100MB 仅需 ~15ms。"""
+    """快速统计行数：磁盘文件按 256KB 二进制块计数（支持 .gz 流式计数）。"""
     path = f.get("path")
     if path:
         sz = os.path.getsize(path)
         if sz == 0:
             return 0
+        is_gz = f.get("is_gz")
+        if is_gz is None:
+            is_gz = _is_gzip_file(path)
+            f["is_gz"] = is_gz
         nl = 0
-        with open(path, "rb") as fh:
+        has_data = False
+        opener = gzip.open if is_gz else open
+        with opener(path, "rb") as fh:
             while True:
                 buf = fh.read(262144)
                 if not buf:
                     break
+                has_data = True
                 nl += buf.count(b"\n")
-        return nl + 1
+        return (nl + 1) if has_data else 0
     text = f.get("text") or ""
     return (text.count("\n") + 1) if text else 0
 
@@ -204,7 +265,8 @@ def expand_files(files):
                     total += len(data)
                     if total > MAX_TEXT_BYTES:
                         raise AnalyzeError(f"压缩包里内容总量超过 {MAX_TEXT_BYTES // 1024 // 1024}MB，暂不支持。")
-                    out.append({"name": info.filename, "text": data.decode("utf-8-sig", "ignore"), "size": len(data)})
+                    enc = _detect_encoding_bytes(data[:65536])
+                    out.append({"name": info.filename, "text": data.decode(enc, "ignore").lstrip("\ufeff"), "size": len(data)})
         else:
             text = f.get("text")
             if text is None:
@@ -240,6 +302,14 @@ def detect_layout(f_or_text, _preloaded_lines=None):
         lines, _ = _sample_head_lines(f_or_text, max_nonempty=120, max_preview=0)
     if not lines:
         return {"sep": "\t", "sep_name": "tab", "header": False, "order": None, "cols": 0, "n_lines": 0}
+
+    # 优先检测标准 RDF N-Triples / N-Quads（<subj> <pred> <obj> .）
+    nt_rel_hits = sum(1 for l in lines if NT_REL_RE.match(l))
+    nt_all_hits = sum(1 for l in lines if ATTR_NT_RE.match(l))
+    if nt_all_hits / len(lines) >= 0.6:
+        if nt_rel_hits / len(lines) >= 0.45:
+            return {"sep": "nt", "sep_name": "N-Triples", "header": False, "order": None, "cols": 3, "n_lines": len(lines)}
+        return {"sep": "nt_attr", "sep_name": "N-Triples(属性)", "header": False, "order": None, "cols": 3, "n_lines": len(lines)}
 
     best = None
     for sep, label in [("\t", "tab"), (",", "逗号"), (";", "分号"), ("|", "竖线"), ("ws", "空白")]:
@@ -300,7 +370,10 @@ def detect_layout(f_or_text, _preloaded_lines=None):
 # inspect：文件识别
 # ------------------------------------------------------------------
 def _stem(name):
-    return os.path.basename(name).lower().rsplit(".", 1)[0]
+    base = os.path.basename(name).lower()
+    if base.endswith(".gz"):
+        base = base[:-3]
+    return base.rsplit(".", 1)[0]
 
 
 def _hint_split(stem):
@@ -417,7 +490,7 @@ def _inspect_expanded(expanded):
         layout = detect_layout(f, _preloaded_lines=head_lines)
         layouts[f["name"]] = layout
         stem, full = _stem(f["name"]), f["name"].lower()
-        kind = _kind(stem, layout["cols"], full)
+        kind = "attr" if layout["sep"] == "nt_attr" else _kind(stem, layout["cols"], full)
         split = _hint_split(stem)
         side = 2 if "ent_ids_2" in stem or "triples_2" in stem or re.search(r"(?:^|[_\-.])2(?:$|[_\-.])", stem) else (
             1 if "ent_ids_1" in stem or "triples_1" in stem or re.search(r"(?:^|[_\-.])1(?:$|[_\-.])", stem) else None)
@@ -502,6 +575,10 @@ def _build_specs(expanded, ins, layouts, mapping):
         role = (mapping or {}).get(f["name"], info["role"])
         sp = {"name": f["name"], "role": role,
               "sep": lay["sep"], "header": lay["header"], "order": lay["order"]}
+        if f.get("encoding"):
+            sp["encoding"] = f["encoding"]
+        if f.get("is_gz") is not None:
+            sp["is_gz"] = f["is_gz"]
         if f.get("path"):
             sp["path"] = f["path"]
         else:
@@ -575,7 +652,31 @@ def _stream_lp_triples(spec, e2i, i2e, r2i, i2r, hs, rs, ts):
     e_get = e2i.get
     r_get = r2i.get
     with _open_text_iter(spec) as fh:
-        if sep == "\t" and not order:
+        if sep == "nt":
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                m = NT_REL_RE.match(l)
+                if not m:
+                    if not ATTR_NT_RE.match(l):
+                        bad += 1
+                    continue
+                h = m.group(1).strip("<>")
+                r = m.group(2).strip("<>")
+                t = m.group(3).strip("<>")
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e); e2i[h] = hi; i2e.append(h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r); r2i[r] = ri; i2r.append(r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e); e2i[t] = ti; i2e.append(t)
+                hs.append(hi); rs.append(ri); ts.append(ti)
+        elif sep == "\t" and not order:
             for raw in fh:
                 l = raw.rstrip("\r\n")
                 st = l.strip()
@@ -743,13 +844,21 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         raise AnalyzeError("三元组为空，无法分析。")
     ALL = np.vstack(non_empty)
 
+    has_nt_lp = any(s.get("sep") == "nt" and s["role"] in ("lp_train", "lp_valid", "lp_test", "lp_triples") for s in specs)
     NE, NR = len(i2e), len(i2r)
     n_tr, n_va, n_te = len(TR), len(VA), len(TE)
     tri_total = len(ALL)
-    names_list = [names.get(e, e) for e in i2e] if names else i2e
+    if has_nt_lp and not names:
+        names_list = [norm_uri(e) or e for e in i2e]
+        has_auto_names = True
+    else:
+        names_list = [names.get(e, e) for e in i2e] if names else i2e
+        has_auto_names = bool(names)
 
     def ename(e):
-        return names.get(e, e)
+        if names:
+            return names.get(e, e)
+        return (norm_uri(e) or e) if has_nt_lp else e
 
     # 度数 / 连通分量 / CCDF（全向量化）
     deg_arr = (np.bincount(ALL[:, 0], minlength=NE) + np.bincount(ALL[:, 2], minlength=NE)).astype(np.int32)
@@ -1090,8 +1199,9 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "dim": "hub-PCA", "per": PER, "rest": REST, "topn": TOPN, "note": partial_note,
     }
 
-    named = sum(1 for u in range(NE) if names_list[u] != i2e[u]) if names else 0
-    ent_note = f"已匹配 {named:,} 个实体名" if named else "未提供名称，直接显示原始 ID"
+    named = sum(1 for u in range(NE) if names_list[u] != i2e[u]) if has_auto_names else 0
+    ent_note = (f"从 RDF URI 自动提取 {named:,} 个可读名" if (has_nt_lp and not names and named) else
+                (f"已匹配 {named:,} 个实体名" if named else "未提供名称，直接显示原始 ID"))
     split_lead = "未提供 valid / test：全部三元组按训练集统计" if only_unlabeled else "按 train / valid / test 划分统计"
 
     ds_esc = html.escape(dataset_name)
@@ -1144,7 +1254,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "e2i": e2i,
         "i2r": i2r,
         "names": names_list,
-        "has_names": bool(names),
+        "has_names": has_auto_names,
         "deg": deg_arr,
         "ents_by_deg": ents_by_deg,
         "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel,
@@ -1280,7 +1390,31 @@ def _stream_ea_triples(spec, side):
     e_get, r_get = e2i.get, r2i.get
 
     with _open_text_iter(spec) as fh:
-        if sep == "\t" and not order:
+        if sep == "nt":
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                m = NT_REL_RE.match(l)
+                if not m:
+                    if not ATTR_NT_RE.match(l):
+                        bad += 1
+                    continue
+                h = m.group(1).strip("<>")
+                r = m.group(2).strip("<>")
+                t = m.group(3).strip("<>")
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e); e2i[h] = hi; i2e.append(h); disp.append(norm_uri(h) or h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r); r2i[r] = ri; i2r.append(r); rdisp.append(norm_uri(r) or r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e); e2i[t] = ti; i2e.append(t); disp.append(norm_uri(t) or t)
+                hs.append(hi); rs.append(ri); ts.append(ti)
+        elif sep == "\t" and not order:
             for raw in fh:
                 l = raw.rstrip("\r\n")
                 st = l.strip()
@@ -1934,6 +2068,39 @@ def _collect_eval_from_csr(sub_ids, eval_ptr, eval_dst, eval_rel, eval_sp, i2r, 
     return (test_out + valid_out)[:limit]
 
 
+_WORD_SPLIT_RE = re.compile(r"[\s_/\-.:]+")
+
+
+def _build_prefix_buckets(order_arr, names, i2e=None, trans_by_u=None):
+    """为超大实体集构建轻量首字符倒排桶（按度数降序排列），把百万实体前缀搜索压到毫秒级。"""
+    lo_names = [s.lower() for s in names]
+    lo_ids = [s.lower() for s in i2e] if (i2e is not None and i2e is not names) else None
+    lo_trans = {u: v.lower() for u, v in trans_by_u.items()} if trans_by_u else None
+    buckets = collections.defaultdict(lambda: array("i"))
+    for u in order_arr.tolist():
+        seen_ch = set()
+        s = lo_names[u]
+        if s:
+            seen_ch.add(s[0])
+            for tok in _WORD_SPLIT_RE.split(s):
+                if tok:
+                    seen_ch.add(tok[0])
+        if lo_ids is not None:
+            eid_s = lo_ids[u]
+            if eid_s:
+                seen_ch.add(eid_s[0])
+        if lo_trans is not None:
+            ts = lo_trans.get(u)
+            if ts:
+                seen_ch.add(ts[0])
+                for tok in _WORD_SPLIT_RE.split(ts):
+                    if tok:
+                        seen_ch.add(tok[0])
+        for ch in seen_ch:
+            buckets[ch].append(u)
+    return {"lo_names": lo_names, "lo_ids": lo_ids, "lo_trans": lo_trans, "buckets": dict(buckets)}
+
+
 def search_entities(index, q, side="all", limit=20):
     q = (q or "").strip().lower()
     limit = max(1, min(50, int(limit or 20)))
@@ -1944,11 +2111,40 @@ def search_entities(index, q, side="all", limit=20):
         names = index["names"]
         has_names = index.get("has_names", False)
         deg = index["deg"]
-        pref, sub = [], []
         if not q:
-            for u in index["ents_by_deg"][:limit].tolist():
-                pref.append({"id": i2e[u], "name": names[u], "deg": int(deg[u])})
-            return pref
+            return [{"id": i2e[u], "name": names[u], "deg": int(deg[u])} for u in index["ents_by_deg"][:limit].tolist()]
+        cache = index.get("_sc")
+        if cache is None and len(names) >= 10_000:
+            cache = _build_prefix_buckets(index["ents_by_deg"], names, i2e if has_names else None)
+            index["_sc"] = cache
+        pref, sub = [], []
+        if cache is not None:
+            lo_names, lo_ids = cache["lo_names"], cache["lo_ids"]
+            b = cache["buckets"].get(q[0])
+            seen_u = set()
+            if b is not None:
+                for u in b:
+                    lo = lo_names[u]
+                    eid_lo = lo_ids[u] if lo_ids is not None else ""
+                    if lo.startswith(q) or (eid_lo and eid_lo.startswith(q)):
+                        pref.append({"id": i2e[u], "name": names[u], "deg": int(deg[u])})
+                        seen_u.add(u)
+                        if len(pref) >= limit:
+                            return pref
+                    elif len(sub) < limit and (q in lo or (eid_lo and q in eid_lo)):
+                        sub.append({"id": i2e[u], "name": names[u], "deg": int(deg[u])})
+                        seen_u.add(u)
+            if len(pref) + len(sub) < limit:
+                for u in index["ents_by_deg"].tolist():
+                    if u in seen_u:
+                        continue
+                    lo = lo_names[u]
+                    if q in lo or (lo_ids is not None and q in lo_ids[u]):
+                        sub.append({"id": i2e[u], "name": names[u], "deg": int(deg[u])})
+                        if len(pref) + len(sub) >= limit:
+                            break
+            return (pref + sub)[:limit]
+
         for u in index["ents_by_deg"].tolist():
             nm = names[u]
             lo = nm.lower()
@@ -1969,7 +2165,7 @@ def search_entities(index, q, side="all", limit=20):
                     sub.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
         return (pref + sub)[:limit]
 
-    # EA search（基于紧凑 int32 索引）
+    # EA search（基于紧凑 int32 索引 + 大图倒排桶）
     res_pref, res_sub = [], []
     sides = [
         ("A", index["ent1_by_deg"], index["i2e1"], index["left_names"], index["d1"], index["a2b"], index["right_names"]),
@@ -1984,6 +2180,46 @@ def search_entities(index, q, side="all", limit=20):
                 p = int(pmap[u])
                 res_pref.append({"id": i2e_s[u], "name": nms[u], "side": sk, "deg": int(degs[u]),
                                  "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+            continue
+        ck = "_sc_" + sk
+        cache = index.get(ck)
+        if cache is None and len(nms) >= 10_000:
+            cache = _build_prefix_buckets(e_ord, nms, i2e_s, trans if sk == "A" else None)
+            index[ck] = cache
+        if cache is not None:
+            lo_names, lo_ids, lo_trans = cache["lo_names"], cache["lo_ids"], cache["lo_trans"]
+            b = cache["buckets"].get(q[0])
+            seen_u = set()
+            if b is not None:
+                for u in b:
+                    lo = lo_names[u]
+                    eid_lo = lo_ids[u] if lo_ids is not None else lo
+                    alt_lo = lo_trans.get(u, "") if lo_trans is not None else ""
+                    if lo.startswith(q) or (alt_lo and alt_lo.startswith(q)) or eid_lo.startswith(q):
+                        p = int(pmap[u])
+                        res_pref.append({"id": i2e_s[u], "name": nms[u], "side": sk, "deg": int(degs[u]),
+                                         "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+                        seen_u.add(u)
+                        if len(res_pref) >= limit * 2:
+                            break
+                    elif len(res_sub) < limit * 2 and (q in lo or (alt_lo and q in alt_lo) or q in eid_lo):
+                        p = int(pmap[u])
+                        res_sub.append({"id": i2e_s[u], "name": nms[u], "side": sk, "deg": int(degs[u]),
+                                        "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+                        seen_u.add(u)
+            if len(res_pref) + len(res_sub) < limit:
+                for u in e_ord.tolist():
+                    if u in seen_u:
+                        continue
+                    lo = lo_names[u]
+                    eid_lo = lo_ids[u] if lo_ids is not None else lo
+                    alt_lo = lo_trans.get(u, "") if lo_trans is not None else ""
+                    if q in lo or (alt_lo and q in alt_lo) or q in eid_lo:
+                        p = int(pmap[u])
+                        res_sub.append({"id": i2e_s[u], "name": nms[u], "side": sk, "deg": int(degs[u]),
+                                        "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+                        if len(res_pref) + len(res_sub) >= limit * 2:
+                            break
             continue
         for u in e_ord.tolist():
             nm = nms[u]

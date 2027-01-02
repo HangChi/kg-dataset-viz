@@ -106,7 +106,7 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
   <h1>上传你自己的知识图谱数据集</h1>
   <p class="lead">支持两类数据集：<b>链路预测</b>（一张图 + 三元组）与<b>实体对齐</b>（两张图 + 对齐对）。文件只会发送到<b>本机运行的分析服务</b>（127.0.0.1），不会上传到外网；识别出任务类型和每个文件的角色后先给你确认，再开始分析。</p>
   <div class="chips">
-    <span class="chip">txt / tsv / csv / json / zip</span>
+    <span class="chip">txt / tsv / csv / nt / json / gz / zip</span>
     <span class="chip">自动判定：链路预测 / 实体对齐</span>
     <span class="chip">支持百万级三元组 · 流式上传</span>
     <span class="chip">统计 · 质量检查 · 社区 · 子图 · 结构投影</span>
@@ -126,7 +126,7 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
         <button class="btn" id="pick-dir">选择文件夹</button>
         <button class="btn" id="pick-zip">选择 zip</button>
       </div>
-      <input type="file" id="f-files" multiple hidden accept=".txt,.tsv,.csv,.json,.zip">
+      <input type="file" id="f-files" multiple hidden accept=".txt,.tsv,.csv,.json,.zip,.gz,.nt,.nq">
       <input type="file" id="f-dir" webkitdirectory hidden multiple>
       <input type="file" id="f-zip" accept=".zip" hidden>
     </div>

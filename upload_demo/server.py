@@ -5,7 +5,7 @@
     python3 upload_demo/server.py            # 默认 http://127.0.0.1:8765
     PORT=9000 python3 upload_demo/server.py
 """
-import atexit, collections, os, re, shutil, sys, json, tempfile, time, uuid, threading, traceback, urllib.parse, zipfile
+import atexit, collections, gzip, os, re, shutil, sys, json, tempfile, time, uuid, threading, traceback, urllib.parse, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -293,6 +293,39 @@ class Handler(BaseHTTPRequestHandler):
                             _session_put_file(sess, m_name, dst_path, m_bytes)
                             added.append({"name": m_name, "size": m_bytes})
             except zipfile.BadZipFile as e:
+                raise A.AnalyzeError(f"无法解压 {relname}：{e}")
+            finally:
+                if os.path.isfile(tmp_path):
+                    os.unlink(tmp_path)
+        elif relname.lower().endswith(".gz"):
+            # 单文件 gzip 流式解压落盘（防 gzip 炸弹，解压后自动去掉 .gz 后缀）
+            inner_name = _safe_rel_name(relname[:-3] or "data.txt")
+            with sess["lock"]:
+                sess["seq"] += 1
+                dst_path = os.path.join(sess["dir"], f"f_{sess['seq']}.dat")
+                old_sz = sess["files"][inner_name]["size"] if inner_name in sess["files"] else 0
+                budget = MAX_SESSION_BYTES - (sess["total_bytes"] - old_sz)
+            m_bytes = 0
+            try:
+                with gzip.open(tmp_path, "rb") as zin, open(dst_path, "wb") as zout:
+                    while True:
+                        buf = zin.read(STREAM_CHUNK)
+                        if not buf:
+                            break
+                        m_bytes += len(buf)
+                        if m_bytes > budget:
+                            raise A.AnalyzeError(f"gzip 解压内容超过 {MAX_SESSION_BYTES // 1024 // 1024}MB 上限。")
+                        zout.write(buf)
+                with sess["lock"]:
+                    _session_put_file(sess, inner_name, dst_path, m_bytes)
+                    added.append({"name": inner_name, "size": m_bytes})
+            except A.AnalyzeError:
+                if os.path.isfile(dst_path):
+                    os.unlink(dst_path)
+                raise
+            except Exception as e:
+                if os.path.isfile(dst_path):
+                    os.unlink(dst_path)
                 raise A.AnalyzeError(f"无法解压 {relname}：{e}")
             finally:
                 if os.path.isfile(tmp_path):
