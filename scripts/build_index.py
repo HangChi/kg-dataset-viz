@@ -81,10 +81,24 @@ html = f"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知识图谱公开数据集可视化 · 索引</title>
 <style>
-:root{{--bg:#f3f1ec;--card:#fffdf8;--ink:#1c1b19;--muted:#6f6a61;--faint:#928b7e;--line:#e5dfd2;--accent:#b45309;--lp:#1d4ed8;--ea:#0f766e;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace}}
+:root{{--bg:#f3f1ec;--card:#fffdf8;--ink:#1c1b19;--muted:#6f6a61;--faint:#928b7e;--line:#e5dfd2;--line-2:#d5cebf;--accent:#b45309;--lp:#1d4ed8;--ea:#0f766e;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace}}
 *{{box-sizing:border-box}}
+html{{scroll-behavior:smooth}}
 body{{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.65 -apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}}
-.wrap{{max-width:1120px;margin:0 auto;padding:56px 28px 80px}}
+.topnav{{position:sticky;top:0;z-index:50;background:rgba(243,241,236,.88);backdrop-filter:saturate(1.2) blur(10px);-webkit-backdrop-filter:saturate(1.2) blur(10px);border-bottom:1px solid var(--line);box-shadow:0 1px 6px rgba(40,30,15,.03)}}
+.topnav-in{{max-width:1220px;margin:0 auto;padding:9px 28px;display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}}
+.nav-brand{{font-size:12.5px;font-weight:650;color:var(--ink);display:inline-flex;align-items:center;gap:7px;text-decoration:none;letter-spacing:-.01em}}
+.nav-brand i{{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block}}
+.nav-sw{{height:31px;font:500 12.5px/1 inherit;padding:0 28px 0 11px;border-radius:8px;border:1px solid var(--line-2);background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%236f6a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 12px 12px;color:var(--ink);max-width:220px;appearance:none;-webkit-appearance:none;cursor:pointer;box-shadow:0 1px 1px rgba(28,27,25,.04),inset 0 1px 0 rgba(255,255,255,.85);transition:border-color .15s,background-color .15s,box-shadow .15s}}
+.nav-sw:hover{{border-color:#bfb5a2;background-color:#fff}}
+.nav-sw:focus-visible{{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(180,83,9,.14)}}
+.nav-links{{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:wrap}}
+.nav-links a{{height:30px;display:inline-flex;align-items:center;font-size:12px;font-weight:500;color:var(--muted);text-decoration:none;padding:0 10px;border-radius:7px;white-space:nowrap;transition:all .15s}}
+.nav-links a:hover{{background:#e9e3d5;color:var(--ink)}}
+.nav-links a.cur{{background:#1c1b19;color:#fffdf8}}
+.nav-links a.cmp-pill{{color:#9a4406;font-weight:600;border:1px solid #e2cfa9;background:#fbf5e8;border-radius:8px;box-shadow:0 1px 1px rgba(28,27,25,.04)}}
+.nav-links a.cmp-pill:hover{{background:#f5e8cc;border-color:#d5ba88;color:#7c3604}}
+.wrap{{max-width:1220px;margin:0 auto;padding:36px 28px 80px}}
 .eyebrow{{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);font-weight:600;display:flex;align-items:center;gap:10px}}
 .eyebrow::before{{content:"";width:22px;height:1px;background:var(--accent)}}
 h1{{font-size:clamp(28px,3.4vw,38px);line-height:1.18;letter-spacing:-.02em;margin:14px 0 10px}}
@@ -135,10 +149,35 @@ p{{margin:0;color:#5b564d;font-size:13px;min-height:44px}}
 footer{{margin-top:48px;color:var(--faint);font-size:12px;line-height:1.8}}
 footer b{{color:var(--muted);font-weight:500}}
 @media (max-width:760px){{.diff{{grid-template-columns:1fr}}}}
-@media (max-width:560px){{.wrap{{padding:32px 16px 56px}}}}
+@media (max-width:560px){{.wrap{{padding:28px 16px 56px}}.topnav-in{{padding:8px 16px}}}}
 </style>
 </head>
 <body>
+<nav class="topnav" aria-label="站点导航">
+  <div class="topnav-in">
+    <a class="nav-brand" href="index.html"><i></i>KG Dataset Explorer</a>
+    <select class="nav-sw" aria-label="快速切换内置数据集" onchange="if(this.value)location.href=this.value">
+      <option value="">快速切换内置数据集…</option>
+      <optgroup label="链路预测（LP · 5 个）">
+        <option value="fb15k237-kg-viz.html">FB15k-237</option>
+        <option value="fb15k-kg-viz.html">FB15k</option>
+        <option value="wn18rr-kg-viz.html">WN18RR</option>
+        <option value="wn18-kg-viz.html">WN18</option>
+        <option value="yago310-kg-viz.html">YAGO3-10</option>
+      </optgroup>
+      <optgroup label="实体对齐（EA · 3 个）">
+        <option value="ea-dbp15k-zh-en.html">DBP15K（ZH-EN）</option>
+        <option value="ea-dbp15k-ja-en.html">DBP15K（JA-EN）</option>
+        <option value="ea-dbp15k-fr-en.html">DBP15K（FR-EN）</option>
+      </optgroup>
+    </select>
+    <div class="nav-links">
+      <a id="nav-upload" href="/" style="display:none">上传与自定义分析</a>
+      <a class="cur" href="index.html">8 个内置数据集</a>
+      <a class="cmp-pill" href="compare.html">数据集横向对比</a>
+    </div>
+  </div>
+</nav>
 <div class="wrap">
   <div class="eyebrow">Knowledge Graph Dataset Explorer</div>
   <h1>知识图谱公开数据集可视化</h1>
@@ -148,7 +187,7 @@ footer b{{color:var(--muted);font-weight:500}}
     <a class="up-cta" id="up-cta" href="/">↑ 上传自定义数据集分析</a>
     <span class="cmp-sub">同坐标系对比 CCDF 度分布、测试集逆向泄漏率、关系模式与 name bias</span>
   </div>
-  <script>if(location.protocol.startsWith('http'))document.getElementById('up-cta').style.display='inline-flex';</script>
+  <script>if(location.protocol.startsWith('http')){{document.getElementById('up-cta').style.display='inline-flex';var nu=document.getElementById('nav-upload');if(nu)nu.style.display='inline-flex';}}</script>
 
   <div class="diff">
     <div class="tbox">
