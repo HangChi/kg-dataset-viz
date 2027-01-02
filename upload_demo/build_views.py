@@ -72,8 +72,11 @@ def rep_block(s, start_marker, end_marker, new):
     return s[:a] + new + s[b:]
 
 
-UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
+LOGO_SVG = '<svg width="24" height="24" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="12" fill="#111827"/><path d="M15.5 12.5V35.5" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M17.5 24L32 13" stroke="#60A5FA" stroke-width="3.2" stroke-linecap="round"/><path d="M22 20.6L32.5 34.5" stroke="#2DD4BF" stroke-width="3.2" stroke-linecap="round"/><circle cx="15.5" cy="12.5" r="3.6" fill="#fff"/><circle cx="15.5" cy="24" r="4.2" fill="#111827" stroke="#fff" stroke-width="2.6"/><circle cx="15.5" cy="35.5" r="3.6" fill="#fff"/><circle cx="32.5" cy="13" r="4.4" fill="#3B82F6"/><circle cx="32.5" cy="34.5" r="4.4" fill="#14B8A6"/></svg>'
+
+UPLOAD_NAV_LP = f"""<nav class="topnav" aria-label="页面导航">
   <div class="topnav-in">
+    <a class="nav-logo" href="/" title="返回上传工作台">{LOGO_SVG}</a>
     <a class="nav-back" href="/">← 返回上传</a>
     <div class="nav-links">
       <a href="#sec-overview">总览</a>
@@ -89,8 +92,9 @@ UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
   </div>
 </nav>"""
 
-UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
+UPLOAD_NAV_EA = f"""<nav class="topnav" aria-label="页面导航">
   <div class="topnav-in">
+    <a class="nav-logo" href="/" title="返回上传工作台">{LOGO_SVG}</a>
     <a class="nav-back" href="/">← 返回上传</a>
     <div class="nav-links">
       <a href="#sec-overview">总览</a>
@@ -827,6 +831,7 @@ def export_offline_html(payload):
     if task == "lp":
         s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
         nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
+               f'<span class="nav-logo">{LOGO_SVG}</span>'
                f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "上传数据集"))} · 离线报告</span>'
                f'<div class="nav-links"><a href="#sec-overview">总览</a><a href="#sec-structure">结构</a>'
                f'<a href="#sec-graph">图谱</a><a href="#sec-embed">投影</a></div></div></nav>')
@@ -841,6 +846,7 @@ def export_offline_html(payload):
     # EA
     s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
     nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
+           f'<span class="nav-logo">{LOGO_SVG}</span>'
            f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "实体对齐数据集"))} · 离线报告</span>'
            f'<div class="nav-links"><a href="#sec-overview">总览</a><a href="#sec-structure">特征</a>'
            f'<a href="#sec-graph">双图</a></div></div></nav>')

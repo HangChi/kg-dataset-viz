@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none'%3E%3Crect x='2' y='2' width='44' height='44' rx='12' fill='%23111827'/%3E%3Cpath d='M15.5 12.5V35.5' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M17.5 24L32 13' stroke='%2360A5FA' stroke-width='3.8' stroke-linecap='round'/%3E%3Cpath d='M22 20.6L32.5 34.5' stroke='%232DD4BF' stroke-width='3.8' stroke-linecap='round'/%3E%3Ccircle cx='32.5' cy='13' r='5' fill='%233B82F6'/%3E%3Ccircle cx='32.5' cy='34.5' r='5' fill='%2314B8A6'/%3E%3C/svg%3E">
 <title>YAGO3-10 知识图谱数据集可视化</title>
 <style>
 :root{
@@ -24,6 +25,8 @@ body{
 /* ---------- topnav ---------- */
 .topnav{position:sticky; top:0; z-index:50; background:rgba(245,246,248,.88); backdrop-filter:saturate(1.2) blur(10px); -webkit-backdrop-filter:saturate(1.2) blur(10px); border-bottom:1px solid var(--line); box-shadow:0 1px 6px rgba(15,23,42,.03)}
 .topnav-in{max-width:1220px; margin:0 auto; padding:9px 28px; display:flex; align-items:center; gap:8px 10px; flex-wrap:wrap}
+.nav-logo{display:inline-flex; align-items:center; flex:0 0 auto; border-radius:7px; transition:opacity .15s}
+.nav-logo:hover{opacity:.85}
 .nav-back{height:31px; display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:#1f2937; text-decoration:none; font-weight:500; padding:0 11px; border-radius:8px; border:1px solid var(--line-2); background:#ffffff; white-space:nowrap; box-shadow:0 1px 1px rgba(15,23,42,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
 .nav-back:hover{background:#eef0f3; border-color:#9ca3af; color:var(--ink); box-shadow:0 2px 5px rgba(15,23,42,.07)}
 .nav-back:active{transform:translateY(.5px); box-shadow:none}
@@ -294,6 +297,7 @@ footer b{color:var(--muted); font-weight:500}
 <!-- @nav:start -->
 <nav class="topnav" aria-label="页面导航">
   <div class="topnav-in">
+    <a class="nav-logo" href="index.html" title="返回总览索引"><svg width="24" height="24" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="12" fill="#111827"/><path d="M15.5 12.5V35.5" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M17.5 24L32 13" stroke="#60A5FA" stroke-width="3.2" stroke-linecap="round"/><path d="M22 20.6L32.5 34.5" stroke="#2DD4BF" stroke-width="3.2" stroke-linecap="round"/><circle cx="15.5" cy="12.5" r="3.6" fill="#fff"/><circle cx="15.5" cy="24" r="4.2" fill="#111827" stroke="#fff" stroke-width="2.6"/><circle cx="15.5" cy="35.5" r="3.6" fill="#fff"/><circle cx="32.5" cy="13" r="4.4" fill="#3B82F6"/><circle cx="32.5" cy="34.5" r="4.4" fill="#14B8A6"/></svg></a>
     <a class="nav-back" href="index.html">← 总览索引</a>
     <select class="nav-sw" id="nav-sw" aria-label="切换数据集" onchange="if(this.value)location.href=this.value">
       <optgroup label="链路预测（LP）">

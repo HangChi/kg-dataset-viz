@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/logo.svg" width="52" height="52" alt="KG Dataset Viz Logo">
+</p>
+
 # 知识图谱公开数据集可视化
 
 把 8 个常用的知识图谱公开数据集做成**可交互的离线单文件网页**：5 个链路预测（图谱补全）数据集 + 3 个实体对齐数据集；另附一个可以**上传任意数据集**做可视化的本地小 demo。

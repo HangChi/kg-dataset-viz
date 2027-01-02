@@ -465,7 +465,9 @@ class Handler(BaseHTTPRequestHandler):
             if path in STATIC_ROOT_PAGES:
                 return self.send_file(os.path.join(ROOT, STATIC_ROOT_PAGES[path]))
             if path == "/favicon.ico":
-                return self.send_bytes(204, b"", "image/x-icon")
+                return self.send_file(os.path.join(ROOT, "assets", "logo.svg"))
+            if path == "/logo.svg":
+                return self.send_file(os.path.join(ROOT, "assets", "logo.svg"))
             if path == "/d3.min.js":
                 return self.send_file(os.path.join(ROOT, "vendor", "d3.min.js"))
             if path == "/lp.html":

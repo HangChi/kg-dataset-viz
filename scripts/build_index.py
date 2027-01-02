@@ -79,6 +79,7 @@ html = f"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none'%3E%3Crect x='2' y='2' width='44' height='44' rx='12' fill='%23111827'/%3E%3Cpath d='M15.5 12.5V35.5' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M17.5 24L32 13' stroke='%2360A5FA' stroke-width='3.8' stroke-linecap='round'/%3E%3Cpath d='M22 20.6L32.5 34.5' stroke='%232DD4BF' stroke-width='3.8' stroke-linecap='round'/%3E%3Ccircle cx='32.5' cy='13' r='5' fill='%233B82F6'/%3E%3Ccircle cx='32.5' cy='34.5' r='5' fill='%2314B8A6'/%3E%3C/svg%3E">
 <title>知识图谱公开数据集可视化 · 索引</title>
 <style>
 :root{{--bg:#f5f6f8;--card:#ffffff;--ink:#111827;--muted:#4b5563;--faint:#6b7280;--line:#e5e7eb;--line-2:#d1d5db;--accent:#2563eb;--lp:#1d4ed8;--ea:#0f766e;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace}}
@@ -148,7 +149,7 @@ footer b{{color:var(--muted);font-weight:500}}
 <body>
 <nav class="topnav" aria-label="站点导航">
   <div class="topnav-in">
-    <a class="nav-brand" href="index.html">知识图谱可视化</a>
+    <a class="nav-brand" href="index.html"><svg width="24" height="24" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="12" fill="#111827"/><path d="M15.5 12.5V35.5" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M17.5 24L32 13" stroke="#60A5FA" stroke-width="3.2" stroke-linecap="round"/><path d="M22 20.6L32.5 34.5" stroke="#2DD4BF" stroke-width="3.2" stroke-linecap="round"/><circle cx="15.5" cy="12.5" r="3.6" fill="#fff"/><circle cx="15.5" cy="24" r="4.2" fill="#111827" stroke="#fff" stroke-width="2.6"/><circle cx="15.5" cy="35.5" r="3.6" fill="#fff"/><circle cx="32.5" cy="13" r="4.4" fill="#3B82F6"/><circle cx="32.5" cy="34.5" r="4.4" fill="#14B8A6"/></svg>知识图谱可视化</a>
     <select class="nav-sw" aria-label="快速切换内置数据集" onchange="if(this.value)location.href=this.value">
       <option value="">快速切换内置数据集…</option>
       <optgroup label="链路预测（LP · 5 个）">
