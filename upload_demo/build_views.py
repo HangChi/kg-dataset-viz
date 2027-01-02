@@ -86,9 +86,259 @@ UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
 </nav>"""
 
 
+EXPLORE_CSS = """
+.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:11px 18px; background:#f7f3ea; border-bottom:1px solid var(--line); font-size:12.5px}
+.exp-tag{font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); white-space:nowrap}
+.exp-ac{position:relative; display:inline-flex; align-items:center}
+.exp-ac input{width:210px; padding:6px 10px; border:1px solid var(--line-2); border-radius:8px; background:#fff; font:12.5px inherit; color:var(--ink); outline:none}
+.exp-ac input:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
+.exp-drop{position:absolute; top:calc(100% + 4px); left:0; width:300px; max-height:240px; overflow:auto; background:#fffdf8; border:1px solid var(--line-2); border-radius:9px; box-shadow:0 10px 26px rgba(30,20,5,.14); z-index:40; display:none}
+.exp-drop.open{display:block}
+.exp-opt{display:flex; justify-content:space-between; gap:8px; padding:6px 10px; cursor:pointer; font-size:12px; border-bottom:1px dashed #f0eadc}
+.exp-opt:last-child{border-bottom:none}
+.exp-opt:hover{background:#f3eee3}
+.exp-opt .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:500}
+.exp-opt .dg{font-family:var(--mono); font-size:11px; color:var(--faint); white-space:nowrap}
+.exp-btn{font:12px inherit; padding:5px 11px; border-radius:8px; border:1px solid var(--line-2); background:#fff; color:#3a362f; cursor:pointer}
+.exp-btn:hover{background:#efe9db}
+.exp-btn.pri{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
+.exp-btn.pri:hover{background:#35322c}
+.exp-msg{font-size:12px; color:var(--muted)}
+.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 18px; background:#fbf8f0; border-bottom:1px solid var(--line); font-size:12.5px}
+.path-bar.open{display:flex}
+.path-out{width:100%; font-size:12px; color:#3a362f; line-height:1.7; margin-top:2px}
+.path-out .chain{background:#fffdf8; border:1px solid #ebe4d5; border-radius:7px; padding:4px 9px; margin-top:4px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
+.d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
+.d-acts button{font:11.5px inherit; padding:4px 9px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#3a362f; cursor:pointer}
+.d-acts button:hover{background:#eee7d8; border-color:#c8bfae}
+"""
+
+LP_EXPLORE_HTML = """  <div class="card graph-card">
+    <div class="exp-bar" id="lp-exp-bar">
+      <span class="exp-tag">全图探索</span>
+      <div class="exp-ac"><input id="exp-seed" type="search" placeholder="搜索全图任意实体换种子…" autocomplete="off"><div class="exp-drop" id="exp-seed-drop"></div></div>
+      <label class="sel" style="font-size:12px">跳数
+        <select id="exp-hops"><option value="1">1 跳</option><option value="2" selected>2 跳</option></select>
+      </label>
+      <button class="exp-btn" id="exp-path-toggle">两点路径查询</button>
+      <button class="exp-btn" id="exp-restore" style="display:none">恢复初始子图</button>
+      <span class="exp-msg" id="exp-msg"></span>
+    </div>
+    <div class="path-bar" id="path-bar">
+      <span class="exp-tag">最短路径</span>
+      <div class="exp-ac"><input id="path-src" type="search" placeholder="起点实体…" autocomplete="off"><div class="exp-drop" id="path-src-drop"></div></div>
+      <span style="color:var(--faint)">→</span>
+      <div class="exp-ac"><input id="path-dst" type="search" placeholder="终点实体…" autocomplete="off"><div class="exp-drop" id="path-dst-drop"></div></div>
+      <button class="exp-btn pri" id="path-go">查找最短推理路径</button>
+      <div class="path-out" id="path-out"></div>
+    </div>
+    <div class="graph-toolbar">"""
+
+EA_EXPLORE_HTML = """  <div class="card graph-card">
+    <div class="exp-bar" id="ea-exp-bar">
+      <span class="exp-tag">全图探索</span>
+      <div class="exp-ac"><input id="exp-ea-seed" type="search" placeholder="搜索全图任意左/右实体切换双图种子…" autocomplete="off" style="width:280px"><div class="exp-drop" id="exp-ea-drop"></div></div>
+      <button class="exp-btn" id="exp-ea-restore" style="display:none">恢复初始子图</button>
+      <span class="exp-msg" id="exp-ea-msg"></span>
+    </div>
+    <div class="graph-toolbar">"""
+
+LP_EXPLORE_JS = """
+/* ================= upload_demo 全图动态探索（LP） ================= */
+(function(){
+  const rid = __id;
+  const origGraph = B.graph;
+  const msgEl = el('exp-msg');
+  const restoreBtn = el('exp-restore');
+  let curSeed = origGraph.seed;
+
+  function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
+
+  function bindAC(inputId, dropId, onPick){
+    const inp = el(inputId), drop = el(dropId);
+    if (!inp || !drop) return;
+    let timer = null;
+    async function query(q){
+      try {
+        const r = await fetch('/api/search/' + encodeURIComponent(rid) + '?q=' + encodeURIComponent(q) + '&limit=15');
+        if (!r.ok) return;
+        const j = await r.json();
+        const items = j.items || [];
+        if (!items.length){ drop.innerHTML = '<div class="exp-opt"><span class="nm" style="color:var(--faint)">无匹配实体</span></div>'; drop.classList.add('open'); return; }
+        drop.innerHTML = items.map(it =>
+          `<div class="exp-opt" data-id="${esc(it.id)}" data-nm="${esc(it.name)}"><span class="nm">${esc(it.name)}</span><span class="dg">度 ${fmt(it.deg)}</span></div>`).join('');
+        drop.classList.add('open');
+        drop.querySelectorAll('.exp-opt[data-id]').forEach(opt => {
+          opt.onmousedown = e => {
+            e.preventDefault();
+            inp.value = opt.dataset.nm;
+            inp.dataset.eid = opt.dataset.id;
+            drop.classList.remove('open');
+            if (onPick) onPick(opt.dataset.id, opt.dataset.nm);
+          };
+        });
+      } catch (e){}
+    }
+    inp.addEventListener('input', () => {
+      delete inp.dataset.eid;
+      clearTimeout(timer);
+      timer = setTimeout(() => query(inp.value), 160);
+    });
+    inp.addEventListener('focus', () => query(inp.value));
+    inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
+  }
+
+  async function loadSeed(eid){
+    if (!eid) return;
+    const hops = el('exp-hops') ? el('exp-hops').value : '2';
+    setMsg('正在抽取子图…');
+    try {
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&hops=' + encodeURIComponent(hops));
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curSeed = eid;
+      window.__renderLPGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg('已切换至 ' + (j.graph.seed_name || eid));
+    } catch (e){ setMsg('切换失败：' + e.message); }
+  }
+
+  async function expandNode(eid){
+    const existing = (window.__kg && window.__kg.nodes || []).map(n => n.id);
+    setMsg('正在展开邻居…');
+    try {
+      const r = await fetch('/api/expand/' + encodeURIComponent(rid), {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({node: eid, existing, limit: 15}),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      window.__renderLPGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg(j.added ? `已新展开 ${j.added} 个邻居` : '该节点的邻居已全部在视野内');
+    } catch (e){ setMsg('展开失败：' + e.message); }
+  }
+
+  bindAC('exp-seed', 'exp-seed-drop', eid => loadSeed(eid));
+  bindAC('path-src', 'path-src-drop', null);
+  bindAC('path-dst', 'path-dst-drop', null);
+
+  if (el('exp-hops')) el('exp-hops').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
+  if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    curSeed = origGraph.seed;
+    window.__renderLPGraph(origGraph);
+    restoreBtn.style.display = 'none';
+    if (el('path-out')) el('path-out').innerHTML = '';
+    setMsg('已恢复初始子图');
+  });
+
+  if (el('exp-path-toggle')) el('exp-path-toggle').addEventListener('click', () => {
+    el('path-bar').classList.toggle('open');
+  });
+  if (el('path-go')) el('path-go').addEventListener('click', async () => {
+    const s = el('path-src').dataset.eid, t = el('path-dst').dataset.eid;
+    const out = el('path-out');
+    if (!s || !t){ out.textContent = '请先从下拉列表中分别选择起点与终点实体。'; return; }
+    out.textContent = '正在搜索最短推理路径…';
+    try {
+      const r = await fetch('/api/path/' + encodeURIComponent(rid) + '?src=' + encodeURIComponent(s) + '&dst=' + encodeURIComponent(t) + '&max_hops=4');
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      if (!j.found){ out.textContent = '4 跳以内未找到连通路径。'; return; }
+      window.__renderLPGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      out.innerHTML = `找到 <b>${j.length}</b> 跳最短路径（展示前 ${j.paths.length} 条）：` + j.paths.map(p => {
+        const segs = [esc(p[0].s_name)];
+        p.forEach(st => segs.push((st.dir === -1 ? ' ←[' : ' —[') + esc(st.r) + (st.dir === -1 ? ']— ' : ']→ ') + esc(st.t_name)));
+        return `<div class="chain">${segs.join('')}</div>`;
+      }).join('');
+    } catch (e){ out.textContent = '路径查询失败：' + e.message; }
+  });
+
+  if (window.__lpGraphState){
+    window.__lpGraphState.onDetailExtra = (d, slot) => {
+      if (!slot) return;
+      slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此为种子</button><button data-act="exp">展开更多邻居 (+15)</button><button data-act="src">设为路径起点</button></div>`;
+      slot.querySelector('[data-act="seed"]').onclick = () => loadSeed(d.id);
+      slot.querySelector('[data-act="exp"]').onclick = () => expandNode(d.id);
+      slot.querySelector('[data-act="src"]').onclick = () => {
+        el('path-bar').classList.add('open');
+        el('path-src').value = d.n; el('path-src').dataset.eid = d.id;
+        el('path-dst').focus();
+      };
+    };
+  }
+})();
+"""
+
+EA_EXPLORE_JS = """
+/* ================= upload_demo 全图动态探索（EA） ================= */
+(function(){
+  const rid = __id;
+  const origGraph = B.graph;
+  const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
+  function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
+
+  async function loadEASeed(eid, side){
+    if (!eid) return;
+    setMsg('正在切换双图子图…');
+    try {
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A'));
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      window.__renderEAGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg('已切换双图子图');
+    } catch (e){ setMsg('切换失败：' + e.message); }
+  }
+
+  let timer = null;
+  async function query(q){
+    try {
+      const r = await fetch('/api/search/' + encodeURIComponent(rid) + '?q=' + encodeURIComponent(q) + '&limit=16');
+      if (!r.ok) return;
+      const j = await r.json();
+      const items = j.items || [];
+      if (!items.length){ drop.innerHTML = '<div class="exp-opt"><span class="nm" style="color:var(--faint)">无匹配实体</span></div>'; drop.classList.add('open'); return; }
+      drop.innerHTML = items.map(it =>
+        `<div class="exp-opt" data-id="${esc(it.id)}" data-side="${it.side}" data-nm="${esc(it.name)}"><span class="nm">[${it.side === 'A' ? '左' : '右'}] ${esc(it.name)}${it.partner ? ' ↔ ' + esc(it.partner) : ''}</span><span class="dg">度 ${fmt(it.deg)}</span></div>`).join('');
+      drop.classList.add('open');
+      drop.querySelectorAll('.exp-opt[data-id]').forEach(opt => {
+        opt.onmousedown = e => {
+          e.preventDefault();
+          inp.value = opt.dataset.nm;
+          drop.classList.remove('open');
+          loadEASeed(opt.dataset.id, opt.dataset.side);
+        };
+      });
+    } catch (e){}
+  }
+  if (inp && drop){
+    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 160); });
+    inp.addEventListener('focus', () => query(inp.value));
+    inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
+  }
+  if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    window.__renderEAGraph(origGraph);
+    restoreBtn.style.display = 'none';
+    setMsg('已恢复初始双图');
+  });
+  if (window.__eaGraphState){
+    window.__eaGraphState.onDetailExtra = (d, slot) => {
+      if (!slot) return;
+      slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此实体为双图种子</button></div>`;
+      slot.querySelector('[data-act="seed"]').onclick = () => loadEASeed(d.eid, d.s);
+    };
+  }
+})();
+"""
+
+
 def build_lp():
     s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
     s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_LP)
+    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
+    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', LP_EXPLORE_HTML)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 知识图谱数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
     s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
@@ -147,6 +397,7 @@ def build_lp():
     s = rep(s, "t-SNE 只保留局部邻域结构，簇的形状与簇间距离不宜过度解读。",
             "PCA 只保留方差最大的前两个主成分，簇的形状与簇间距离不宜过度解读。")
     s = rep(s, "簇的形状与簇间距离不宜过度解读。`;", "簇的形状与簇间距离不宜过度解读。` + (S.note ? `<br><b>说明</b>：${S.note}` : '');")
+    s = rep(s, "\n})();\n</script>", LP_EXPLORE_JS + "\n})();\n</script>")
 
     open(os.path.join(WEB, "lp.html"), "w", encoding="utf-8").write(s)
     print("wrote", os.path.join(WEB, "lp.html"), len(s) // 1024, "KB")
@@ -155,6 +406,8 @@ def build_lp():
 def build_ea():
     s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
     s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_EA)
+    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
+    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', EA_EXPLORE_HTML)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 实体对齐数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
     s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
@@ -197,6 +450,7 @@ def build_ea():
     # 样例卡片副标题
     s = rep(s, '<span class="s">取自 test_links · 按度数选</span>', '<span class="s" id="ex-sub">按度数挑选的对齐对</span>')
     s = rep(s, '<span class="j">J ${r.j.toFixed(2)}</span>', '<span class="j">${B.name_sim.available ? \'J \' + r.j.toFixed(2) : \'—\'}</span>')
+    s = rep(s, "\n})();\n</script>", EA_EXPLORE_JS + "\n})();\n</script>")
 
     open(os.path.join(WEB, "ea.html"), "w", encoding="utf-8").write(s)
     print("wrote", os.path.join(WEB, "ea.html"), len(s) // 1024, "KB")

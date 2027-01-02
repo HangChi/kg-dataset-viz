@@ -5,7 +5,7 @@
     python3 upload_demo/server.py            # 默认 http://127.0.0.1:8765
     PORT=9000 python3 upload_demo/server.py
 """
-import os, sys, json, time, uuid, threading, traceback
+import os, sys, json, time, uuid, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,13 +28,19 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; cha
 
 def store_result(payload):
     rid = uuid.uuid4().hex[:12]
+    index = payload.pop("_index", None)
     with LOCK:
-        RESULTS[rid] = payload
+        RESULTS[rid] = {"payload": payload, "index": index}
         ORDER.append(rid)
         while len(ORDER) > MAX_RESULTS:
             old = ORDER.pop(0)
             RESULTS.pop(old, None)
     return rid
+
+
+def get_entry(rid):
+    with LOCK:
+        return RESULTS.get(rid)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,7 +88,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     def do_GET(self):
         try:
-            path = self.path.split("?", 1)[0]
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+            qget = lambda k, default="": (qs.get(k) or [default])[0]
+
             if path in ("/", "/index.html"):
                 return self.send_file(os.path.join(WEB, "index.html"))
             if path == "/favicon.ico":
@@ -95,11 +105,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(os.path.join(WEB, "ea.html"))
             if path.startswith("/api/result/"):
                 rid = path[len("/api/result/"):]
-                with LOCK:
-                    payload = RESULTS.get(rid)
-                if payload is None:
+                entry = get_entry(rid)
+                if entry is None:
                     return self.send_json({"error": "结果已过期或不存在，请回到上传页重新分析"}, 404)
-                return self.send_json(payload)
+                return self.send_json(entry["payload"])
+            if path.startswith("/api/search/"):
+                rid = path[len("/api/search/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index"):
+                    return self.send_json({"error": "结果已过期或无索引"}, 404)
+                items = A.search_entities(entry["index"], qget("q", ""), side=qget("side", "all"), limit=qget("limit", "20"))
+                return self.send_json({"items": items})
+            if path.startswith("/api/subgraph/"):
+                rid = path[len("/api/subgraph/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index"):
+                    return self.send_json({"error": "结果已过期或无索引"}, 404)
+                idx = entry["index"]
+                seed = qget("seed", "")
+                if idx["task"] == "lp":
+                    g = A.build_lp_subgraph_from_index(idx, seed, hops=qget("hops", "2"), max_nodes=qget("max_nodes", "62"))
+                else:
+                    g = A.build_ea_subgraph_from_index(idx, seed, side=qget("side", "A"), max_side=qget("max_side", "18"))
+                return self.send_json({"graph": g})
+            if path.startswith("/api/path/"):
+                rid = path[len("/api/path/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index") or entry["index"]["task"] != "lp":
+                    return self.send_json({"error": "仅支持链路预测结果的路径查询"}, 404)
+                res = A.find_lp_paths(entry["index"], qget("src", ""), qget("dst", ""), max_hops=qget("max_hops", "4"))
+                return self.send_json(res)
             # 其余静态文件
             safe = os.path.normpath(path.lstrip("/"))
             full = os.path.realpath(os.path.join(WEB_REAL, safe))
@@ -109,6 +144,15 @@ class Handler(BaseHTTPRequestHandler):
                 in_web = False
             if in_web and os.path.isfile(full):
                 return self.send_file(full)
+            if path.startswith("/api/expand/"):
+                rid = path[len("/api/expand/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index") or entry["index"]["task"] != "lp":
+                    return self.send_json({"error": "结果已过期或不支持展开"}, 404)
+                req = self.read_json()
+                res = A.expand_lp_node(entry["index"], req.get("node", ""), req.get("existing") or [], limit=req.get("limit", 15))
+                return self.send_json(res)
+
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             traceback.print_exc()
@@ -142,6 +186,15 @@ class Handler(BaseHTTPRequestHandler):
                 payload = A.analyze(files, mapping, task, name)
                 rid = store_result(payload)
                 return self.send_json({"id": rid, "task": payload["task"], "elapsed": round(time.time() - t0, 1)})
+
+            if path.startswith("/api/expand/"):
+                rid = path[len("/api/expand/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index") or entry["index"]["task"] != "lp":
+                    return self.send_json({"error": "结果已过期或不支持展开"}, 404)
+                req = self.read_json()
+                res = A.expand_lp_node(entry["index"], req.get("node", ""), req.get("existing") or [], limit=req.get("limit", 15))
+                return self.send_json(res)
 
             return self.send_json({"error": "not found"}, 404)
         except A.AnalyzeError as e:

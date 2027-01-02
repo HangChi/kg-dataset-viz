@@ -188,6 +188,31 @@ footer b{color:var(--muted); font-weight:500}
   .stats{grid-template-columns:1fr}
   .search-wrap input{width:180px}
 }
+
+.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:11px 18px; background:#f7f3ea; border-bottom:1px solid var(--line); font-size:12.5px}
+.exp-tag{font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); white-space:nowrap}
+.exp-ac{position:relative; display:inline-flex; align-items:center}
+.exp-ac input{width:210px; padding:6px 10px; border:1px solid var(--line-2); border-radius:8px; background:#fff; font:12.5px inherit; color:var(--ink); outline:none}
+.exp-ac input:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
+.exp-drop{position:absolute; top:calc(100% + 4px); left:0; width:300px; max-height:240px; overflow:auto; background:#fffdf8; border:1px solid var(--line-2); border-radius:9px; box-shadow:0 10px 26px rgba(30,20,5,.14); z-index:40; display:none}
+.exp-drop.open{display:block}
+.exp-opt{display:flex; justify-content:space-between; gap:8px; padding:6px 10px; cursor:pointer; font-size:12px; border-bottom:1px dashed #f0eadc}
+.exp-opt:last-child{border-bottom:none}
+.exp-opt:hover{background:#f3eee3}
+.exp-opt .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:500}
+.exp-opt .dg{font-family:var(--mono); font-size:11px; color:var(--faint); white-space:nowrap}
+.exp-btn{font:12px inherit; padding:5px 11px; border-radius:8px; border:1px solid var(--line-2); background:#fff; color:#3a362f; cursor:pointer}
+.exp-btn:hover{background:#efe9db}
+.exp-btn.pri{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
+.exp-btn.pri:hover{background:#35322c}
+.exp-msg{font-size:12px; color:var(--muted)}
+.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 18px; background:#fbf8f0; border-bottom:1px solid var(--line); font-size:12.5px}
+.path-bar.open{display:flex}
+.path-out{width:100%; font-size:12px; color:#3a362f; line-height:1.7; margin-top:2px}
+.path-out .chain{background:#fffdf8; border:1px solid #ebe4d5; border-radius:7px; padding:4px 9px; margin-top:4px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
+.d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
+.d-acts button{font:11.5px inherit; padding:4px 9px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#3a362f; cursor:pointer}
+.d-acts button:hover{background:#eee7d8; border-color:#c8bfae}
 </style>
 </head>
 <body>
@@ -289,6 +314,12 @@ footer b{color:var(--muted); font-weight:500}
   <p class="sec-desc" id="graph-desc">—</p>
 
   <div class="card graph-card">
+    <div class="exp-bar" id="ea-exp-bar">
+      <span class="exp-tag">全图探索</span>
+      <div class="exp-ac"><input id="exp-ea-seed" type="search" placeholder="搜索全图任意左/右实体切换双图种子…" autocomplete="off" style="width:280px"><div class="exp-drop" id="exp-ea-drop"></div></div>
+      <button class="exp-btn" id="exp-ea-restore" style="display:none">恢复初始子图</button>
+      <span class="exp-msg" id="exp-ea-msg"></span>
+    </div>
     <div class="graph-toolbar">
       <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索两侧实体名（回车循环）…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
       <label class="chk"><input type="checkbox" id="g-show-all"> 全部姓名</label>
@@ -854,6 +885,66 @@ function hideTip(){ tip.style('opacity', 0); }
   window.__renderEAGraph = renderGraph;
   window.__eaGraphState = state;
 })();
+/* ================= upload_demo 全图动态探索（EA） ================= */
+(function(){
+  const rid = __id;
+  const origGraph = B.graph;
+  const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
+  function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
+
+  async function loadEASeed(eid, side){
+    if (!eid) return;
+    setMsg('正在切换双图子图…');
+    try {
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A'));
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      window.__renderEAGraph(j.graph);
+      if (restoreBtn) restoreBtn.style.display = '';
+      setMsg('已切换双图子图');
+    } catch (e){ setMsg('切换失败：' + e.message); }
+  }
+
+  let timer = null;
+  async function query(q){
+    try {
+      const r = await fetch('/api/search/' + encodeURIComponent(rid) + '?q=' + encodeURIComponent(q) + '&limit=16');
+      if (!r.ok) return;
+      const j = await r.json();
+      const items = j.items || [];
+      if (!items.length){ drop.innerHTML = '<div class="exp-opt"><span class="nm" style="color:var(--faint)">无匹配实体</span></div>'; drop.classList.add('open'); return; }
+      drop.innerHTML = items.map(it =>
+        `<div class="exp-opt" data-id="${esc(it.id)}" data-side="${it.side}" data-nm="${esc(it.name)}"><span class="nm">[${it.side === 'A' ? '左' : '右'}] ${esc(it.name)}${it.partner ? ' ↔ ' + esc(it.partner) : ''}</span><span class="dg">度 ${fmt(it.deg)}</span></div>`).join('');
+      drop.classList.add('open');
+      drop.querySelectorAll('.exp-opt[data-id]').forEach(opt => {
+        opt.onmousedown = e => {
+          e.preventDefault();
+          inp.value = opt.dataset.nm;
+          drop.classList.remove('open');
+          loadEASeed(opt.dataset.id, opt.dataset.side);
+        };
+      });
+    } catch (e){}
+  }
+  if (inp && drop){
+    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 160); });
+    inp.addEventListener('focus', () => query(inp.value));
+    inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
+  }
+  if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    window.__renderEAGraph(origGraph);
+    restoreBtn.style.display = 'none';
+    setMsg('已恢复初始双图');
+  });
+  if (window.__eaGraphState){
+    window.__eaGraphState.onDetailExtra = (d, slot) => {
+      if (!slot) return;
+      slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此实体为双图种子</button></div>`;
+      slot.querySelector('[data-act="seed"]').onclick = () => loadEASeed(d.eid, d.s);
+    };
+  }
+})();
+
 })();
 </script>
 </body>

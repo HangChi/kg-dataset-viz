@@ -1044,7 +1044,23 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": ename(seed),
                   "desc": graph_desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": comm_sizes},
     }
-    return {"base": base, "scatter": scatter}
+    eval_by_ent = collections.defaultdict(list)
+    for sp_name, sp_data in (("test", test), ("valid", valid)):
+        for h, r, t in sp_data:
+            if h != t:
+                eval_by_ent[h].append((h, r, t, sp_name))
+                eval_by_ent[t].append((h, r, t, sp_name))
+    graph_index = {
+        "task": "lp",
+        "ents": sorted(ents, key=lambda e: (-deg[e], ename(e))),
+        "names": {e: ename(e) for e in ents},
+        "deg": dict(deg),
+        "out_edges": dict(out_edges),
+        "in_edges": dict(in_edges),
+        "eval_by_ent": dict(eval_by_ent),
+        "hub_cap": HUB_CAP,
+    }
+    return {"base": base, "scatter": scatter, "_index": graph_index}
 
 
 def _load_names(spec):
@@ -1554,7 +1570,29 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         "graph": {"nodes": nodes, "links": links, "align": align, "desc": graph_desc, "seedA": sa, "seedB": sb,
                   "n_align_total": n_pairs},
     }
-    return base
+    ea_index = {
+        "task": "ea",
+        "ent1": sorted(ent1, key=lambda e: (-d1[e], left_names.get(e, e))),
+        "ent2": sorted(ent2, key=lambda e: (-d2[e], right_names.get(e, e))),
+        "left_names": left_names,
+        "right_names": right_names,
+        "trans": trans,
+        "d1": dict(d1),
+        "d2": dict(d2),
+        "out_e1": dict(out_e1),
+        "in_e1": dict(in_e1),
+        "out_e2": dict(out_e2),
+        "in_e2": dict(in_e2),
+        "rel_display_a": dict(S["A"]["rel_display"]),
+        "rel_display_b": dict(S["B"]["rel_display"]),
+        "attrs_a": {k: list(v[:8]) for k, v in S["A"]["attrs"].items()},
+        "attrs_b": {k: list(v[:8]) for k, v in S["B"]["attrs"].items()},
+        "a2b": a2b,
+        "b2a": b2a,
+        "train_pairs": train_set,
+        "valid_pairs": valid_set,
+    }
+    return base, ea_index
 
 
 def _load_trans(spec):
@@ -1591,9 +1629,430 @@ def analyze(files, mapping=None, task=None, dataset_name=None):
         res = analyze_lp(specs, name)
         res["task"] = "lp"
         return res
-    res = analyze_ea(specs, name)
+    res, ea_idx = analyze_ea(specs, name)
     res["__task"] = "ea"
-    return {"task": "ea", "base": res}
+    return {"task": "ea", "base": res, "_index": ea_idx}
+
+
+# ------------------------------------------------------------------
+# 全图动态探索：实体搜索 / 动态子图 / 展开邻居 / 最短推理路径
+# ------------------------------------------------------------------
+def _merge_lp_induced(sub_set, out_edges, nidx):
+    pe = collections.OrderedDict()
+    for h in sub_set:
+        for r, t in out_edges.get(h, ()):
+            if t in sub_set and h != t:
+                k = (h, t) if h < t else (t, h)
+                pe.setdefault(k, []).append((h, r, t))
+    links = []
+    for ts in pe.values():
+        seen_t, uniq = set(), []
+        for x in ts:
+            if x not in seen_t:
+                seen_t.add(x)
+                uniq.append(x)
+        h0, r0, t0 = uniq[0]
+        rels = [{"r": _short_rel(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
+        links.append({"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0), "rt": r0, "full": r0, "rels": rels})
+    return links
+
+
+def _collect_eval_from_index(sub_set, eval_by_ent, nidx, limit=80):
+    out, seen_e = [], set()
+    for e in sub_set:
+        for h, r, t, sp in eval_by_ent.get(e, ()):
+            if h in sub_set and t in sub_set and (h, r, t) not in seen_e:
+                seen_e.add((h, r, t))
+                out.append({"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "full": r, "split": sp})
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+def search_entities(index, q, side="all", limit=20):
+    q = (q or "").strip().lower()
+    limit = max(1, min(50, int(limit or 20)))
+    if not index:
+        return []
+    if index["task"] == "lp":
+        names, deg = index["names"], index["deg"]
+        pref, sub = [], []
+        for e in index["ents"]:
+            nm = names.get(e, e)
+            lo = nm.lower()
+            eid_lo = e.lower()
+            if not q:
+                pref.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
+                if len(pref) >= limit:
+                    break
+            elif lo.startswith(q) or eid_lo.startswith(q):
+                pref.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
+            elif q in lo or q in eid_lo:
+                sub.append({"id": e, "name": nm, "deg": deg.get(e, 0)})
+            if len(pref) >= limit:
+                break
+        return (pref + sub)[:limit]
+
+    # EA search
+    res_pref, res_sub = [], []
+    sides = [("A", index["ent1"], index["left_names"], index["d1"], index["a2b"], index["right_names"]),
+             ("B", index["ent2"], index["right_names"], index["d2"], index["b2a"], index["left_names"])]
+    if side in ("A", "B"):
+        sides = [x for x in sides if x[0] == side]
+    for sk, elist, nms, degs, pmap, pnms in sides:
+        trans = index["trans"] if sk == "A" else {}
+        for e in elist:
+            nm = nms.get(e, e)
+            alt = trans.get(e, "")
+            lo, alt_lo, eid_lo = nm.lower(), alt.lower(), e.lower()
+            partner = pmap.get(e)
+            item = {"id": e, "name": nm, "side": sk, "deg": degs.get(e, 0),
+                    "aligned": partner is not None, "partner": pnms.get(partner, partner) if partner is not None else ""}
+            if not q:
+                res_pref.append(item)
+                if len(res_pref) >= limit:
+                    break
+            elif lo.startswith(q) or alt_lo.startswith(q) or eid_lo.startswith(q):
+                res_pref.append(item)
+            elif q in lo or q in alt_lo or q in eid_lo:
+                res_sub.append(item)
+            if len(res_pref) >= limit * 2:
+                break
+    res_pref.sort(key=lambda x: (-int(x["aligned"]), -x["deg"]))
+    res_sub.sort(key=lambda x: (-int(x["aligned"]), -x["deg"]))
+    return (res_pref + res_sub)[:limit]
+
+
+def build_lp_subgraph_from_index(index, seed, hops=2, max_nodes=62):
+    names, deg = index["names"], index["deg"]
+    if seed not in deg:
+        raise AnalyzeError(f"实体不存在：{seed}")
+    hops = 1 if int(hops) <= 1 else 2
+    max_nodes = max(12, min(120, int(max_nodes or 62)))
+    out_edges, in_edges, hub_cap = index["out_edges"], index["in_edges"], index["hub_cap"]
+
+    def nbrs(e):
+        return [(r, t) for r, t in out_edges.get(e, ())] + [(r, h) for r, h in in_edges.get(e, ())]
+
+    S = {seed}
+    byrel = collections.defaultdict(list)
+    for r, o in nbrs(seed):
+        if o != seed:
+            byrel[r].append(o)
+    l1 = []
+    per_rel = 8 if hops == 1 else 4
+    for r, lst in byrel.items():
+        # 优先避开巨型枢纽，但如果没有普通邻居也保留
+        non_hub = [x for x in set(lst) if deg.get(x, 0) <= hub_cap]
+        pool = non_hub if non_hub else list(set(lst))
+        l1 += sorted(pool, key=lambda x: -deg.get(x, 0))[:per_rel]
+    l1_cap = max_nodes - 1 if hops == 1 else min(18, max_nodes - 1)
+    l1 = sorted(set(l1), key=lambda x: -deg.get(x, 0))[:l1_cap]
+    S.update(l1)
+    l2 = []
+    if hops >= 2 and len(S) < max_nodes:
+        cand = collections.Counter()
+        for o in l1:
+            for r, x in nbrs(o):
+                if x not in S and x != seed and deg.get(x, 0) <= hub_cap:
+                    cand[x] += 1
+        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: max(0, max_nodes - len(S))]]
+        S.update(l2)
+    hop_map = {seed: 0}
+    for o in l1:
+        hop_map.setdefault(o, 1)
+    for x in l2:
+        hop_map.setdefault(x, 2)
+
+    return _pack_lp_subgraph(index, S, hop_map, seed,
+                             f"动态子图（以 <b>{html.escape(names.get(seed, seed))}</b> 为种子，{hops} 跳邻域）")
+
+
+def _pack_lp_subgraph(index, sub_set, type_map, seed, desc_prefix, custom_types=None):
+    names, deg, out_edges = index["names"], index["deg"], index["out_edges"]
+    SG = nx.Graph()
+    SG.add_nodes_from(sub_set)
+    for h in sub_set:
+        for r, t in out_edges.get(h, ()):
+            if t in sub_set and h != t:
+                SG.add_edge(h, t)
+    comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_set) > 1 else [{e} for e in sub_set]
+    comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
+
+    if custom_types:
+        type_order, graph_types = custom_types
+        node_list = sorted(sub_set, key=lambda e: (type_order.index(type_map.get(e, type_order[-1])), -SG.degree(e), names.get(e, e)))
+    else:
+        type_order = ["中心实体", "1 跳邻居", "2 跳邻居", "扩展邻居"]
+        graph_types = [
+            {"name": "中心实体", "color": "#111827"},
+            {"name": "1 跳邻居", "color": "#1d4ed8"},
+            {"name": "2 跳邻居", "color": "#0f766e"},
+            {"name": "扩展邻居", "color": "#b45309"},
+        ]
+        node_list = sorted(sub_set, key=lambda e: (type_map.get(e, 2) if isinstance(type_map.get(e, 2), int) else 3, -SG.degree(e), names.get(e, e)))
+
+    nidx = {e: i for i, e in enumerate(node_list)}
+    nodes = []
+    for e in node_list:
+        raw_t = type_map.get(e, 2)
+        t_lbl = raw_t if isinstance(raw_t, str) else type_order[min(raw_t, len(type_order) - 1)]
+        d = SG.degree(e)
+        is_center = (e == seed) or t_lbl in ("中心实体", "起点", "终点")
+        r = 13.0 if is_center else round(min(11.0, 4.2 + math.sqrt(d) * 1.45), 1)
+        nodes.append({"id": e, "n": names.get(e, e), "t": t_lbl, "c": comm_of.get(e, 0),
+                      "d": d, "g": deg.get(e, 0), "r": r, "lbl": is_center or (t_lbl in ("1 跳邻居", "扩展邻居", "路径节点")) or (d >= 4)})
+    links = _merge_lp_induced(sub_set, out_edges, nidx)
+    eval_links = _collect_eval_from_index(sub_set, index["eval_by_ent"], nidx)
+    raw_tris = sum(len(l["rels"]) for l in links)
+    desc = (f"{desc_prefix}：共 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tris}</b> 条训练集三元组）、"
+            f"<b>{len(comms)}</b> 个社区" + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边。" if eval_links else "。"))
+    return {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names.get(seed, seed),
+            "desc": desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": [len(c) for c in comms]}
+
+
+def expand_lp_node(index, node_id, existing_ids, limit=15):
+    deg, out_edges, in_edges = index["deg"], index["out_edges"], index["in_edges"]
+    if node_id not in deg:
+        raise AnalyzeError(f"实体不存在：{node_id}")
+    limit = max(1, min(40, int(limit or 15)))
+    S = {e for e in (existing_ids or []) if e in deg}
+    S.add(node_id)
+    if len(S) >= 140:
+        raise AnalyzeError("当前子图节点已达 140 个上限，建议改用「以此节点为种子」重新聚焦。")
+    cands = collections.Counter()
+    for r, o in out_edges.get(node_id, ()):
+        if o not in S:
+            cands[o] += 1
+    for r, o in in_edges.get(node_id, ()):
+        if o not in S:
+            cands[o] += 1
+    add = [x for x, _ in sorted(cands.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: min(limit, 140 - len(S))]]
+    type_map = {e: (0 if e == node_id else 1) for e in S}
+    for x in add:
+        S.add(x)
+        type_map[x] = 3
+    names = index["names"]
+    return {
+        "added": len(add),
+        "graph": _pack_lp_subgraph(index, S, type_map, node_id,
+                                   f"按需展开 <b>{html.escape(names.get(node_id, node_id))}</b>（新加入 {len(add)} 个邻居）"),
+    }
+
+
+def find_lp_paths(index, src, dst, max_hops=4):
+    names, deg, out_edges, in_edges = index["names"], index["deg"], index["out_edges"], index["in_edges"]
+    if src not in deg or dst not in deg:
+        raise AnalyzeError("起点或终点实体不存在。")
+    if src == dst:
+        raise AnalyzeError("起点与终点不能为同一实体。")
+    max_hops = max(1, min(5, int(max_hops or 4)))
+
+    # BFS 找最短跳数（无向，支持反向推理边）
+    def adj(e):
+        out = {}
+        for r, t in out_edges.get(e, ()):
+            if t != e and t not in out:
+                out[t] = (r, 1)
+        for r, h in in_edges.get(e, ()):
+            if h != e and h not in out:
+                out[h] = (r, -1)
+        return out
+
+    dist_s = {src: 0}
+    parents = collections.defaultdict(list)
+    q = collections.deque([src])
+    found_len = None
+    while q:
+        u = q.popleft()
+        du = dist_s[u]
+        if found_len is not None and du >= found_len:
+            continue
+        if du >= max_hops:
+            continue
+        for v, (r, dr) in adj(u).items():
+            if v not in dist_s:
+                dist_s[v] = du + 1
+                parents[v].append((u, r, dr))
+                if v == dst:
+                    found_len = du + 1
+                elif du + 1 < max_hops:
+                    q.append(v)
+            elif dist_s[v] == du + 1 and len(parents[v]) < 6:
+                parents[v].append((u, r, dr))
+
+    if found_len is None:
+        return {"found": False, "length": None, "paths": [], "graph": None}
+
+    # 回溯最多 5 条最短路径
+    paths = []
+
+    def backtrack(cur, acc):
+        if len(paths) >= 5:
+            return
+        if cur == src:
+            paths.append(list(reversed(acc)))
+            return
+        for prev, r, dr in parents[cur]:
+            backtrack(prev, acc + [{"s": prev, "s_name": names.get(prev, prev),
+                                    "t": cur, "t_name": names.get(cur, cur),
+                                    "r": _short_rel(r), "full": r, "dir": dr}])
+
+    backtrack(dst, [])
+    sub_set = {src, dst}
+    for p in paths:
+        for step in p:
+            sub_set.add(step["s"])
+            sub_set.add(step["t"])
+    type_map = {e: "路径节点" for e in sub_set}
+    type_map[src] = "起点"
+    type_map[dst] = "终点"
+    custom_types = (["起点", "终点", "路径节点"],
+                    [{"name": "起点", "color": "#111827"}, {"name": "终点", "color": "#b45309"}, {"name": "路径节点", "color": "#1d4ed8"}])
+    g = _pack_lp_subgraph(
+        index, sub_set, type_map, src,
+        f"最短推理路径：<b>{html.escape(names.get(src, src))}</b> → <b>{html.escape(names.get(dst, dst))}</b>（{found_len} 跳，展示 {len(paths)} 条）",
+        custom_types=custom_types,
+    )
+    return {"found": True, "length": found_len, "paths": paths, "graph": g}
+
+
+def build_ea_subgraph_from_index(index, seed_id, side="A", max_side=18):
+    a2b, b2a = index["a2b"], index["b2a"]
+    d1, d2 = index["d1"], index["d2"]
+    out_e1, in_e1, out_e2, in_e2 = index["out_e1"], index["in_e1"], index["out_e2"], index["in_e2"]
+    left_names, right_names = index["left_names"], index["right_names"]
+    max_side = max(8, min(32, int(max_side or 18)))
+    cap_side = max_side + 4
+
+    if side == "B":
+        if seed_id not in d2:
+            raise AnalyzeError(f"右图实体不存在：{seed_id}")
+        sb = seed_id
+        sa = b2a.get(sb)
+        if sa is None:
+            # 找邻居中已对齐的实体作为左图锚点
+            for _, o in list(out_e2.get(sb, ())) + list(in_e2.get(sb, ())):
+                if o in b2a:
+                    sa = b2a[o]
+                    break
+        if sa is None:
+            sa = index["ent1"][0]
+    else:
+        if seed_id not in d1:
+            raise AnalyzeError(f"左图实体不存在：{seed_id}")
+        sa = seed_id
+        sb = a2b.get(sa)
+        if sb is None:
+            for _, o in list(out_e1.get(sa, ())) + list(in_e1.get(sa, ())):
+                if o in a2b:
+                    sb = a2b[o]
+                    break
+        if sb is None:
+            sb = index["ent2"][0]
+
+    def build_side(seed, out_e, in_e, deg):
+        Ss = {seed}
+        byrel = collections.defaultdict(list)
+        for r, o in list(out_e.get(seed, ())) + list(in_e.get(seed, ())):
+            if o != seed and deg.get(o, 0) <= 300:
+                byrel[r].append(o)
+        l1 = []
+        for r, lst in byrel.items():
+            l1 += sorted(set(lst), key=lambda x: -deg.get(x, 0))[:3]
+        l1 = sorted(set(l1), key=lambda x: -deg.get(x, 0))[:10]
+        Ss.update(l1)
+        cand = collections.Counter()
+        for o in l1:
+            for r, x in list(out_e.get(o, ())) + list(in_e.get(o, ())):
+                if x not in Ss and x != seed and deg.get(x, 0) <= 300:
+                    cand[x] += 1
+        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: max(0, max_side - len(Ss))]]
+        Ss.update(l2)
+        return Ss
+
+    S1 = build_side(sa, out_e1, in_e1, d1)
+    S2 = build_side(sb, out_e2, in_e2, d2)
+    for _ in range(2):
+        for a in list(S1):
+            b = a2b.get(a)
+            if b is not None and b not in S2 and len(S2) < cap_side:
+                S2.add(b)
+        for b in list(S2):
+            a = b2a.get(b)
+            if a is not None and a not in S1 and len(S1) < cap_side:
+                S1.add(a)
+
+    def induced(Ss, out_e, rel_disp):
+        pe = collections.OrderedDict()
+        for h in Ss:
+            for r, t in out_e.get(h, ()):
+                if t in Ss and h != t:
+                    k = (h, t) if h < t else (t, h)
+                    pe.setdefault(k, []).append((h, r, t))
+        merged = []
+        for ts in pe.values():
+            seen_t, uniq = set(), []
+            for x in ts:
+                if x not in seen_t:
+                    seen_t.add(x)
+                    uniq.append(x)
+            h0, r0, t0 = uniq[0]
+            rels = [{"r": _short_rel(rel_disp.get(r, r)), "full": rel_disp.get(r, r), "dir": 1 if h == h0 else -1} for h, r, t in uniq]
+            merged.append((h0, r0, t0, rels))
+        return merged
+
+    E1 = induced(S1, out_e1, index["rel_display_a"])
+    E2 = induced(S2, out_e2, index["rel_display_b"])
+    sd1, sd2 = collections.Counter(), collections.Counter()
+    for h, r, t, _ in E1:
+        sd1[h] += 1; sd1[t] += 1
+    for h, r, t, _ in E2:
+        sd2[h] += 1; sd2[t] += 1
+
+    orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], left_names.get(x, x)))
+    orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], right_names.get(x, x)))
+    Aidx = {e: i for i, e in enumerate(orderA)}
+    nodes = []
+    for e in orderA:
+        d = sd1[e]
+        nd = {"id": f"A{e}", "eid": e, "n": left_names.get(e, e), "s": "A", "d": d, "g": d1.get(e, 0),
+              "r": 13.0 if e == sa else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
+              "lbl": (e == sa) or (d >= 3), "attrs": [[pk, v] for pk, v in index["attrs_a"].get(e, [])], "desc": ""}
+        if e in index["trans"] and index["trans"][e] and index["trans"][e] != nd["n"]:
+            nd["alt"] = index["trans"][e]
+        nodes.append(nd)
+    off = len(nodes)
+    Bidx = {}
+    for j, e in enumerate(orderB):
+        d = sd2[e]
+        nodes.append({"id": f"B{e}", "eid": e, "n": right_names.get(e, e), "s": "B", "d": d, "g": d2.get(e, 0),
+                      "r": 13.0 if e == sb else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
+                      "lbl": (e == sb) or (d >= 3), "attrs": [[pk, v] for pk, v in index["attrs_b"].get(e, [])], "desc": ""})
+        Bidx[e] = off + j
+
+    align = []
+    for e, i in Aidx.items():
+        b = a2b.get(e)
+        if b is not None and b in Bidx:
+            sp = "train" if (e, b) in index["train_pairs"] else ("valid" if (e, b) in index["valid_pairs"] else "test")
+            align.append({"a": i, "b": Bidx[b], "main": bool(e == sa and b == sb), "split": sp})
+    for a in align:
+        nodes[a["a"]]["al"] = a["b"]
+        nodes[a["b"]]["al"] = a["a"]
+
+    links = []
+    for h, r, t, rels in E1:
+        nm = index["rel_display_a"].get(r, r)
+        links.append({"s": Aidx[h], "t": Aidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
+    for h, r, t, rels in E2:
+        nm = index["rel_display_b"].get(r, r)
+        links.append({"s": Bidx[h], "t": Bidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
+
+    la, lb = left_names.get(sa, sa), right_names.get(sb, sb)
+    desc = (f"动态双图子图：<b>{html.escape(la)}</b> ↔ <b>{html.escape(lb)}</b>。左图 <b>{len(S1)}</b> 实体 / <b>{len(E1)}</b> 边，"
+            f"右图 <b>{len(S2)}</b> 实体 / <b>{len(E2)}</b> 边，视野内含 <b>{len(align)}</b> 条对齐链接。")
+    return {"nodes": nodes, "links": links, "align": align, "desc": desc, "seedA": sa, "seedB": sb, "n_align_total": len(a2b)}
 
 
 # ---- 内置示例（读取仓库 data/ 下的公开数据集） ----
