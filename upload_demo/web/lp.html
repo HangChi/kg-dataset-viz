@@ -105,6 +105,29 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .ent-row .bar i{display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#d0a077,#b45309)}
 .ent-row .n{font-family:var(--mono); color:#6f6a61; font-variant-numeric:tabular-nums; font-size:11.5px}
 
+.diag-grid{display:grid; grid-template-columns:1fr 1fr; gap:6px 14px; margin-top:8px}
+.diag-item{display:flex; align-items:center; gap:7px; font-size:12px; color:#45413a}
+.diag-item i{width:9px; height:9px; border-radius:2px; flex:0 0 auto}
+.diag-item b{font-weight:600; color:var(--ink)}
+.diag-item em{font-style:normal; margin-left:auto; font-family:var(--mono); font-size:11.5px; color:var(--muted)}
+.diag-tags{display:flex; flex-wrap:wrap; gap:5px; margin-top:8px}
+.diag-tag{font-size:11px; color:#5b564d; background:#f5f0e5; border:1px solid #e8e0cf; border-radius:6px; padding:1px 7px}
+.leak-box{margin-top:12px; padding-top:11px; border-top:1px dashed var(--line)}
+.leak-row{display:grid; grid-template-columns:118px 1fr 48px; align-items:center; gap:8px; font-size:12px; margin-top:6px}
+.leak-row .lk-lbl{color:#45413a}
+.leak-row .bar{height:7px; border-radius:4px; background:#efeae0; overflow:hidden}
+.leak-row .bar i{display:block; height:100%; border-radius:4px}
+.leak-row .lk-v{font-family:var(--mono); font-size:11.5px; text-align:right; color:var(--ink); font-weight:600}
+.io-chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; font-size:11.5px; color:var(--muted)}
+.io-chips span{background:#f7f3ea; border:1px solid #ebe4d5; border-radius:7px; padding:2px 8px}
+.io-chips b{color:var(--ink); font-family:var(--mono)}
+.asym-tbl{width:100%; border-collapse:collapse; margin-top:10px; font-size:12px}
+.asym-tbl th{text-align:left; font-weight:600; color:var(--faint); font-size:11px; padding:4px 4px; border-bottom:1px solid var(--line)}
+.asym-tbl th:not(:first-child), .asym-tbl td:not(:first-child){text-align:right; font-family:var(--mono); font-variant-numeric:tabular-nums}
+.asym-tbl td{padding:5px 4px; border-bottom:1px dashed #eee8dc; color:#3a362f}
+.asym-tbl tr:last-child td{border-bottom:none}
+.asym-tbl .rn{max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
 /* ---------- graph ---------- */
 .graph-card{padding:0; overflow:hidden}
 .graph-toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:14px 18px; border-bottom:1px solid var(--line)}
@@ -275,6 +298,17 @@ footer b{color:var(--muted); font-weight:500}
       <div class="card-head"><span class="t">度数最高的实体 Top 8</span><span class="s">全图无向度</span></div>
       <div class="ents" id="ents"></div>
       <div class="cap" id="cap-ent"></div>
+    </div>
+  </div>
+
+  <div class="grid-2" id="diag-row" style="display:none">
+    <div class="card">
+      <div class="card-head"><span class="t">关系语义模式与测试泄漏</span><span class="s">对称 / 逆关系 / 泄漏率</span></div>
+      <div id="diag-patterns"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="t">有向性 · 出度 vs 入度不对称</span><span class="s">头尾实体分布差异</span></div>
+      <div id="diag-dir"></div>
     </div>
   </div>
 </section>
@@ -499,6 +533,58 @@ function hideTip(){ tip.style('opacity', 0); }
     const mx = data[0].deg || 1;
     el('ents').innerHTML = data.map(d =>
       `<div class="ent-row" title="${esc(d.mid)}"><span class="en">${esc(d.name)}</span><span class="bar"><i style="width:${(100 * d.deg / mx).toFixed(1)}%"></i></span><span class="n">${fmt(d.deg)}</span></div>`).join('');
+  })();
+
+  // ---- 关系语义模式、测试泄漏与有向性诊断 ----
+  (function(){
+    const D = B.diagnostics;
+    if (!D) return;
+    el('diag-row').style.display = '';
+    const P = D.patterns, L = D.leakage;
+    const patBar = P.counts.filter(c => c.triples > 0).map(c =>
+      `<div class="seg" style="flex:${c.triples};background:${c.color}" title="${esc(c.label)}：${c.rels} 个关系（${c.pct}% 三元组）"></div>`).join('');
+    const patGrid = P.counts.map(c =>
+      `<div class="diag-item"><i style="background:${c.color}"></i><b>${esc(c.label)}</b><em>${c.rels} 种 · ${c.pct}%</em></div>`).join('');
+    const exTags = [
+      ...(P.inv_examples || []).map(x => `<span class="diag-tag">逆对 · ${esc(x)}</span>`),
+      ...(P.sym_examples || []).map(x => `<span class="diag-tag">对称 · ${esc(x)}</span>`),
+    ].join('');
+    const leakColor = pct => pct >= 25 ? '#c2410c' : (pct >= 10 ? '#d97706' : '#0f766e');
+    const leakHtml = L.available ? `
+      <div class="leak-box">
+        <div class="card-head" style="margin-bottom:4px"><span class="t" style="font-size:12px">测试集实体对泄漏检测</span><span class="s">${fmt(L.test_n)} 条 test 三元组</span></div>
+        <div class="leak-row"><span class="lk-lbl">逆向 (t, h) 在 train</span><span class="bar"><i style="width:${Math.min(100, L.rev_pct)}%;background:${leakColor(L.rev_pct)}"></i></span><span class="lk-v">${L.rev_pct}%</span></div>
+        <div class="leak-row"><span class="lk-lbl">同向 (h, t) 在 train</span><span class="bar"><i style="width:${Math.min(100, L.same_pct)}%;background:${leakColor(L.same_pct)}"></i></span><span class="lk-v">${L.same_pct}%</span></div>
+        <div class="leak-row"><span class="lk-lbl">合计任一方向已相连</span><span class="bar"><i style="width:${Math.min(100, L.either_pct)}%;background:${leakColor(L.either_pct)}"></i></span><span class="lk-v">${L.either_pct}%</span></div>
+      </div>` : `<div class="leak-box"><div class="cap" style="margin:0">未提供 test 划分，跳过测试集实体对泄漏检测。</div></div>`;
+    el('diag-patterns').innerHTML = `
+      <div class="splitbar">${patBar}</div>
+      <div class="diag-grid">${patGrid}</div>
+      ${exTags ? `<div class="diag-tags">${exTags}</div>` : ''}
+      ${leakHtml}
+      <div class="cap" style="margin-top:10px"><b>建模提示</b>：${esc(P.tip)}</div>`;
+
+    const R = D.direction;
+    const ioSegs = [
+      {n: R.only_out, c: '#1d4ed8', lbl: '仅出边', pct: R.only_out_pct},
+      {n: R.both, c: '#4f8a5f', lbl: '双向皆有', pct: R.both_pct},
+      {n: R.only_in, c: '#c98a3c', lbl: '仅入边', pct: R.only_in_pct},
+    ];
+    const ioBar = ioSegs.filter(s => s.n > 0).map(s =>
+      `<div class="seg" style="flex:${s.n};background:${s.c}" title="${s.lbl} ${fmt(s.n)}（${s.pct}%）"></div>`).join('');
+    const ioLeg = ioSegs.map(s =>
+      `<div class="sl"><i style="background:${s.c}"></i><b>${s.lbl}</b><span>${fmt(s.n)}</span><em>${s.pct}%</em></div>`).join('');
+    const asymRows = (R.asymmetric_rels || []).map(a =>
+      `<tr title="${esc(a.rel)}"><td class="rn">${esc(a.gloss)}</td><td>${fmt(a.nh)}</td><td>${fmt(a.nt)}</td><td>${a.ratio}×</td></tr>`).join('');
+    el('diag-dir').innerHTML = `
+      <div class="splitbar">${ioBar}</div>
+      <div class="split-legend" style="gap:14px">${ioLeg}</div>
+      <div class="io-chips">
+        <span>最大出度：<b>${esc(R.max_out.name)}</b>（${fmt(R.max_out.deg)}）</span>
+        <span>最大入度：<b>${esc(R.max_in.name)}</b>（${fmt(R.max_in.deg)}）</span>
+      </div>
+      ${asymRows ? `<table class="asym-tbl"><thead><tr><th>头尾最不对称关系</th><th>去重头数</th><th>去重尾数</th><th>比值</th></tr></thead><tbody>${asymRows}</tbody></table>` : ''}
+      <div class="cap">头实体数远大于尾实体数的关系（如性别、国籍）呈「强汇点」形态，尾部预测通常远比头部预测容易。</div>`;
   })();
 })();
 

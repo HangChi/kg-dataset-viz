@@ -120,6 +120,145 @@ test_rel_n = len(test_rel_set)
 rel_test_unseen = len(test_rel_set - {r for h, r, t in train})
 deg1 = sum(1 for e in ents if deg[e] == 1)
 
+# ---------- 泄漏量化 / 关系语义模式 / 出入度不对称 ----------
+def compute_lp_diagnostics(train_t, test_t, all_t, ents_list, rel_gloss_fn, ent_name_fn):
+    # 1) 测试集实体对泄漏
+    if test_t:
+        tr_pairs = {(h, t) for h, r, t in train_t}
+        rev_hit = sum(1 for h, r, t in test_t if (t, h) in tr_pairs)
+        same_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs)
+        either_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs or (t, h) in tr_pairs)
+        nt = len(test_t)
+        leakage = {
+            "available": True, "test_n": nt,
+            "rev_hit": rev_hit, "rev_pct": round(100 * rev_hit / nt, 1),
+            "same_hit": same_hit, "same_pct": round(100 * same_hit / nt, 1),
+            "either_hit": either_hit, "either_pct": round(100 * either_hit / nt, 1),
+        }
+    else:
+        leakage = {"available": False, "test_n": 0, "rev_hit": 0, "rev_pct": 0.0, "same_hit": 0, "same_pct": 0.0, "either_hit": 0, "either_pct": 0.0}
+
+    # 2) 关系语义模式（基于训练集非自环边）
+    rel_pairs = collections.defaultdict(set)
+    rel_tri_n = collections.Counter()
+    dir_rels = collections.defaultdict(list)
+    for h, r, t in train_t:
+        rel_tri_n[r] += 1
+        if h != t:
+            if (h, t) not in rel_pairs[r]:
+                rel_pairs[r].add((h, t))
+                dir_rels[(h, t)].append(r)
+
+    sym_rates = {}
+    for r, ps in rel_pairs.items():
+        if ps:
+            sym_rates[r] = sum(1 for h, t in ps if (t, h) in ps) / len(ps)
+
+    inv_co = collections.Counter()
+    for (h, t), rs1 in dir_rels.items():
+        rs2 = dir_rels.get((t, h))
+        if not rs2:
+            continue
+        for r1 in rs1:
+            for r2 in rs2:
+                if r1 < r2:
+                    inv_co[(r1, r2)] += 1
+
+    in_inv = set()
+    inv_pairs_list = []
+    for (r1, r2), co in inv_co.items():
+        if sym_rates.get(r1, 0.0) >= 0.5 or sym_rates.get(r2, 0.0) >= 0.5:
+            continue
+        denom = min(len(rel_pairs[r1]), len(rel_pairs[r2]))
+        if denom >= 3 and co / denom >= 0.5:
+            in_inv.add(r1); in_inv.add(r2)
+            inv_pairs_list.append((co, round(100 * co / denom, 0), r1, r2))
+    inv_pairs_list.sort(key=lambda x: (-x[0], -x[1]))
+
+    pat_rels = collections.Counter()
+    pat_tris = collections.Counter()
+    sym_examples = []
+    for r, ps in rel_pairs.items():
+        sr = sym_rates.get(r, 0.0)
+        if sr >= 0.5:
+            k = "sym"
+            sym_examples.append((len(ps), round(100 * sr, 0), r))
+        elif r in in_inv:
+            k = "inv"
+        elif sr < 0.05:
+            k = "anti"
+        else:
+            k = "mixed"
+        pat_rels[k] += 1
+        pat_tris[k] += rel_tri_n[r]
+    sym_examples.sort(key=lambda x: (-x[0], -x[1]))
+    tot_tr = sum(pat_tris.values()) or 1
+    pat_meta = [
+        ("anti", "反对称 / 单向", "#1d4ed8"),
+        ("inv", "成对逆关系", "#d97706"),
+        ("sym", "对称关系", "#0f766e"),
+        ("mixed", "混合 / 弱对称", "#7c3aed"),
+    ]
+    patterns = {
+        "counts": [
+            {"key": k, "label": lb, "color": col, "rels": pat_rels[k],
+             "triples": pat_tris[k], "pct": round(100 * pat_tris[k] / tot_tr, 1)}
+            for k, lb, col in pat_meta
+        ],
+        "sym_examples": [f"{rel_gloss_fn(r)} ({int(pct)}%)" for _, pct, r in sym_examples[:4]],
+        "inv_examples": [f"{rel_gloss_fn(r1)} ↔ {rel_gloss_fn(r2)} ({int(pct)}%)" for _, pct, r1, r2 in inv_pairs_list[:4]],
+        "inv_pair_count": len(inv_pairs_list),
+    }
+    tips = []
+    if leakage["available"] and leakage["rev_pct"] >= 20:
+        tips.append(f"测试集逆向泄漏高达 {leakage['rev_pct']}%，评测时容易因记住逆边虚高。")
+    elif leakage["available"] and leakage["same_pct"] >= 20:
+        tips.append(f"测试集同向多关系重对占 {leakage['same_pct']}%，关联关系预测信号强。")
+    if pat_tris["sym"] / tot_tr >= 0.08:
+        tips.append("对称关系三元组占比较高，TransE 难以表达（宜选 RotatE / ComplEx）。")
+    if not tips:
+        tips.append("以反对称关系为主且无明显逆向泄漏，适合作为标准链路预测基准。")
+    patterns["tip"] = " ".join(tips)
+
+    # 3) 出度 / 入度不对称
+    out_d = collections.Counter()
+    in_d = collections.Counter()
+    r_heads = collections.defaultdict(set)
+    r_tails = collections.defaultdict(set)
+    r_cnt = collections.Counter()
+    for h, r, t in all_t:
+        out_d[h] += 1; in_d[t] += 1
+        r_heads[r].add(h); r_tails[r].add(t); r_cnt[r] += 1
+    ne = len(ents_list) or 1
+    only_out = sum(1 for e in ents_list if out_d[e] > 0 and in_d[e] == 0)
+    only_in = sum(1 for e in ents_list if in_d[e] > 0 and out_d[e] == 0)
+    both_io = ne - only_out - only_in
+    max_out_e = max(ents_list, key=lambda e: out_d[e]) if ents_list else ""
+    max_in_e = max(ents_list, key=lambda e: in_d[e]) if ents_list else ""
+    asym_cands = []
+    min_r_n = max(10, len(all_t) // 2000)
+    for r, n in r_cnt.items():
+        if n < min_r_n and len(r_cnt) > 8:
+            continue
+        nh, nt_ = len(r_heads[r]), len(r_tails[r])
+        ratio = max(nh / max(1, nt_), nt_ / max(1, nh))
+        asym_cands.append((ratio, n, r, nh, nt_))
+    asym_cands.sort(key=lambda x: (-x[0], -x[1]))
+    direction = {
+        "only_out": only_out, "only_out_pct": round(100 * only_out / ne, 1),
+        "both": both_io, "both_pct": round(100 * both_io / ne, 1),
+        "only_in": only_in, "only_in_pct": round(100 * only_in / ne, 1),
+        "max_out": {"name": ent_name_fn(max_out_e), "deg": out_d[max_out_e]},
+        "max_in": {"name": ent_name_fn(max_in_e), "deg": in_d[max_in_e]},
+        "asymmetric_rels": [
+            {"gloss": rel_gloss_fn(r), "rel": r, "nh": nh, "nt": nt_, "ratio": round(ratio, 1)}
+            for ratio, _, r, nh, nt_ in asym_cands[:6]
+        ],
+    }
+    return {"leakage": leakage, "patterns": patterns, "direction": direction}
+
+diagnostics = compute_lp_diagnostics(train, test, all_triples, ents, gloss, ename)
+
 top_ents = sorted(ents, key=lambda e: -deg[e])[:14]
 top_ents_data = [{"name": ename(e), "mid": e, "deg": deg[e]} for e in top_ents]
 
@@ -156,6 +295,10 @@ def check_items():
         items.append({"cls": "warn", "html": f"test 中出现但 train 未见过的关系 <b>{rel_test_unseen:,}</b> 个（test 共涉及 {test_rel_n:,} 个关系）"})
     else:
         items.append({"cls": "", "html": f"test 涉及的 <b>{test_rel_n:,}</b> 个关系在 train 中全部出现，无「关系冷启动」"})
+    lk = diagnostics["leakage"]
+    if lk["available"]:
+        warn_lk = lk["rev_pct"] >= 10 or lk["same_pct"] >= 15
+        items.append({"cls": "warn" if warn_lk else "", "html": f"test 实体对泄漏：逆向 (t, h) 在 train 出现占 <b>{lk['rev_pct']}%</b>，同向 (h, t) 占 <b>{lk['same_pct']}%</b><small>合计 {lk['either_pct']}%（{lk['either_hit']:,}/{lk['test_n']:,}）的测试三元组两端已在 train 直接相连</small>"})
     return items
 
 # ---------- 通用子图抽取 ----------
@@ -318,6 +461,7 @@ base = {
                "deg1_entities": deg1, "test_unseen_entities": test_unseen_e,
                "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_test_unseen,
                "test_relations": test_rel_n},
+    "diagnostics": diagnostics,
     "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": CFG["seed_name"],
               "desc": graph_desc, "types": graph_types, "n_comms": len(comms),
               "comm_sizes": comm_sizes},
