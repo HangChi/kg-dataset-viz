@@ -89,6 +89,10 @@ body{{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.65 -apple-sys
 .eyebrow::before{{content:"";width:22px;height:1px;background:var(--accent)}}
 h1{{font-size:clamp(28px,3.4vw,38px);line-height:1.18;letter-spacing:-.02em;margin:14px 0 10px}}
 .lead{{max-width:800px;color:#4d4840;font-size:15px;margin:0}}
+.hero-acts{{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}}
+.cmp-cta{{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-size:13px;font-weight:600;color:#fffdf8;background:#1c1b19;padding:8px 15px;border-radius:9px;transition:background .15s}}
+.cmp-cta:hover{{background:#38342e}}
+.cmp-sub{{font-size:12.5px;color:var(--muted);align-self:center}}
 
 .diff{{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}}
 .tbox{{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px 14px;border-top:3px solid var(--lp)}}
@@ -133,6 +137,10 @@ footer b{{color:var(--muted);font-weight:500}}
   <div class="eyebrow">Knowledge Graph Dataset Explorer</div>
   <h1>知识图谱公开数据集可视化</h1>
   <p class="lead">同样叫「知识图谱数据集」，链路预测和实体对齐长得完全不一样：前者是<b>一张图 + 三元组</b>，后者是<b>两张图 + 对齐实体对</b>。下面先对比两类任务的数据形态，再按任务分组给出 8 个离线页面（5 个链路预测 + 3 个实体对齐）。</p>
+  <div class="hero-acts">
+    <a class="cmp-cta" href="compare.html">打开 8 数据集横向对比视图 →</a>
+    <span class="cmp-sub">同坐标系对比 CCDF 度分布、测试集逆向泄漏率、关系模式与 name bias</span>
+  </div>
 
   <div class="diff">
     <div class="tbox">
