@@ -213,6 +213,19 @@ footer b{color:var(--muted); font-weight:500}
 .d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
 .d-acts button{font:11.5px inherit; padding:4px 9px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#3a362f; cursor:pointer}
 .d-acts button:hover{background:#eee7d8; border-color:#c8bfae}
+.kg-modal-bg{position:fixed; inset:0; background:rgba(24,20,14,.42); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
+.kg-modal-bg.open{display:flex}
+.kg-modal{background:#fffdf8; border:1px solid var(--line-2); border-radius:14px; width:min(740px, 96vw); max-height:86vh; overflow:auto; padding:20px 22px; box-shadow:0 18px 50px rgba(20,15,8,.22)}
+.kg-modal-h{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px}
+.kg-modal-h h3{margin:0; font-size:16px; font-weight:650}
+.kg-modal pre{background:#f7f4ec; border:1px solid var(--line); border-radius:9px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#2b2823; margin:10px 0}
+.kg-modal .m-tabs{display:flex; gap:6px; flex-wrap:wrap}
+.kg-modal .m-tabs button{font:12px inherit; padding:4px 11px; border-radius:99px; border:1px solid var(--line-2); background:#fff; color:#4d4840; cursor:pointer}
+.kg-modal .m-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
+.kg-modal .m-opts{display:flex; flex-direction:column; gap:8px; margin:10px 0; font-size:13px}
+.kg-modal .m-opts label{display:flex; align-items:center; gap:8px; cursor:pointer}
+.kg-modal .m-sum{background:#f6f2e8; border:1px solid var(--line); border-radius:9px; padding:10px 12px; font-size:12.5px; line-height:1.7; margin:10px 0}
+.kg-modal .m-acts{display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -223,6 +236,7 @@ footer b{color:var(--muted); font-weight:500}
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
+      <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
@@ -379,6 +393,10 @@ try {
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
   const __exp = document.getElementById('nav-export');
   if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
+  const __rep = document.getElementById('nav-report');
+  if (__rep) __rep.style.display = '';
+  const __cln = document.getElementById('nav-clean');
+  if (__cln) __cln.style.display = '';
 }
 const B = __res.base;
 const fmt = d3.format(",");
@@ -1066,6 +1084,31 @@ function hideTip(){ tip.style('opacity', 0); }
       slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此实体为双图种子</button></div>`;
       slot.querySelector('[data-act="seed"]').onclick = () => loadEASeed(d.eid, d.s);
     };
+  }
+  if (el('nav-report')){
+    const modal = document.createElement('div');
+    modal.className = 'kg-modal-bg';
+    modal.innerHTML = '<div class="kg-modal" id="kg-modal-box"></div>';
+    document.body.appendChild(modal);
+    modal.addEventListener('click', ev => { if (ev.target === modal) modal.classList.remove('open'); });
+    const box = modal.querySelector('#kg-modal-box');
+    async function loadEAFmt(f){
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>实体对齐数据集体检报告与论文表格导出</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-tabs"><button data-f="latex" class="${f==='latex'?'on':''}">LaTeX 论文表</button><button data-f="md" class="${f==='md'?'on':''}">Markdown 报告</button><button data-f="json" class="${f==='json'?'on':''}">结构化 JSON</button></div>
+        <pre id="m-pre">加载中…</pre>
+        <div class="m-acts"><button class="exp-btn pri" id="m-copy">一键复制</button><a class="exp-btn" style="text-decoration:none" href="/api/report/${encodeURIComponent(rid)}?format=${f}&download=1">下载文件</a><span class="exp-msg" id="m-msg"></span></div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      box.querySelectorAll('.m-tabs button').forEach(b => b.onclick = () => loadEAFmt(b.dataset.f));
+      const r = await fetch('/api/report/' + encodeURIComponent(rid) + '?format=' + encodeURIComponent(f));
+      const j = await r.json();
+      box.querySelector('#m-pre').textContent = j.text || j.error || '';
+      box.querySelector('#m-copy').onclick = async () => {
+        try { await navigator.clipboard.writeText(j.text || ''); box.querySelector('#m-msg').textContent = '已复制到剪贴板'; }
+        catch (e){ box.querySelector('#m-msg').textContent = '复制失败，请手动全选复制'; }
+      };
+    }
+    el('nav-report').addEventListener('click', ev => { ev.preventDefault(); loadEAFmt('latex'); });
   }
 })();
 

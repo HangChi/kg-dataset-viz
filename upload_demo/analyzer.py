@@ -27,6 +27,7 @@ from kg_engine import (  # noqa: E402
     connected_components_sizes,
     count_duplicates,
     dedup_undirected_edges,
+    unique_triples,
 )
 
 
@@ -955,7 +956,7 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
     _prog(58, "构建紧凑 CSR 索引与抽取交互子图")
     out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
     eval_ptr, eval_dst, eval_rel, eval_sp = _build_eval_csr(VA, TE, NE)
-    del ALL, VA, TE
+    del ALL
 
     HUB_CAP = max(80, int(np.percentile(deg_arr, 99.5))) if NE else 80
 
@@ -1279,6 +1280,7 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         "out_ptr": out_ptr, "out_dst": out_dst, "out_rel": out_rel,
         "in_ptr": in_ptr, "in_dst": in_dst, "in_rel": in_rel,
         "eval_ptr": eval_ptr, "eval_dst": eval_dst, "eval_rel": eval_rel, "eval_sp": eval_sp,
+        "va_hrt": VA, "te_hrt": TE,
         "hub_cap": HUB_CAP,
     }
     return {"base": base, "scatter": scatter, "_index": graph_index}
@@ -2675,6 +2677,299 @@ def build_ea_subgraph_from_index(index, seed_id, side="A", max_side=18):
         index["trans_by_u"], index["attrs_a"], index["attrs_b"],
         "动态双图子图", index["n_align_total"],
     )
+
+
+# ------------------------------------------------------------------
+# 体检报告导出（Markdown / LaTeX / JSON）与一键数据清洗导出
+# ------------------------------------------------------------------
+def _tex_esc(s):
+    s = str(s or "")
+    for a, b in (("\\", r"\textbackslash{}"), ("&", r"\&"), ("%", r"\%"), ("$", r"\$"),
+                 ("#", r"\#"), ("_", r"\_"), ("{", r"\{"), ("}", r"\}")):
+        s = s.replace(a, b)
+    return s
+
+
+def format_dataset_report(payload, fmt="md"):
+    """将分析结果格式化为 Markdown / LaTeX 论文统计表 / 结构化 JSON。"""
+    fmt = (fmt or "md").lower()
+    task = payload.get("task", "lp")
+    base = payload["base"]
+    m = base["meta"]
+    ds = m.get("dataset") or "KG-Dataset"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ds).strip("-") or "kg-dataset"
+
+    if fmt == "json":
+        summary = {k: base[k] for k in base if k not in ("graph", "deg_scatter")}
+        return {"format": "json", "filename": f"{slug}-report.json",
+                "text": json.dumps(summary, ensure_ascii=False, indent=2)}
+
+    if task == "lp":
+        t = m["triples"]
+        tot = t["train"] + t["valid"] + t["test"]
+        chk = base.get("checks", {})
+        comp = base.get("components", {})
+        diag = base.get("diagnostics", {})
+        lk = diag.get("leakage", {})
+        pats = {c["key"]: c for c in diag.get("patterns", {}).get("counts", [])}
+        cards = {c["type"]: c["rels"] for c in base.get("relations", {}).get("cardinality", [])}
+
+        if fmt == "latex":
+            tex = "\n".join([
+                r"\begin{table}[t]",
+                r"\centering",
+                r"\small",
+                f"\\caption{{Dataset statistics and structural diagnostics of {_tex_esc(ds)}.}}",
+                r"\begin{tabular}{lr}",
+                r"\toprule",
+                r"Metric & Value \\",
+                r"\midrule",
+                f"Entities ($|\\mathcal{{E}}|$) & {m['entities']:,} \\\\",
+                f"Relations ($|\\mathcal{{R}}|$) & {m['relations']:,} \\\\",
+                f"Train / Valid / Test Triples & {t['train']:,} / {t['valid']:,} / {t['test']:,} \\\\",
+                f"Total Triples & {tot:,} \\\\",
+                f"Avg. / Median / Max Degree & {m['avg_degree']:.2f} / {m['median_degree']:,} / {m['max_degree']:,} \\\\",
+                f"Connected Components (Largest) & {comp.get('count', 1):,} ({comp.get('largest_pct', 100.0)}\\%) \\\\",
+                f"Cardinality (1-1 / 1-N / N-1 / N-N) & {cards.get('1-1', 0)} / {cards.get('1-N', 0)} / {cards.get('N-1', 0)} / {cards.get('N-N', 0)} \\\\",
+                f"Duplicates / Self-loops / Deg-1 Ents & {chk.get('dup_cross_split', 0):,} / {chk.get('self_loops', 0):,} / {chk.get('deg1_entities', 0):,} \\\\",
+                f"Symmetric / Inverse-pair Triples & {pats.get('sym', {}).get('pct', 0.0)}\\% / {pats.get('inv', {}).get('pct', 0.0)}\\% \\\\",
+                (f"Test Pair Leakage (Rev / Same / Any) & {lk.get('rev_pct', 0.0)}\\% / {lk.get('same_pct', 0.0)}\\% / {lk.get('either_pct', 0.0)}\\% \\\\"
+                 if lk.get("available") else r"Test Pair Leakage & N/A \\"),
+                r"\bottomrule",
+                r"\end{tabular}",
+                r"\end{table}",
+            ])
+            return {"format": "latex", "filename": f"{slug}-stats.tex", "text": tex}
+
+        md_lines = [
+            f"# {ds} · 知识图谱数据集体检报告",
+            "",
+            "## 1. 基础规模",
+            "| 指标 | 数值 |",
+            "|---|---:|",
+            f"| 实体数 | {m['entities']:,} |",
+            f"| 关系数 | {m['relations']:,} |",
+            f"| 三元组数（Train / Valid / Test） | {tot:,}（{t['train']:,} / {t['valid']:,} / {t['test']:,}） |",
+            f"| 无向度（均值 / 中位数 / 最大） | {m['avg_degree']:.2f} / {m['median_degree']:,} / {m['max_degree']:,}（{m['max_degree_ent']}） |",
+            f"| 连通分量 | {comp.get('count', 1):,} 个（最大分量占比 {comp.get('largest_pct', 100.0)}%） |",
+            "",
+            "## 2. 质量与泄漏诊断",
+            f"- 重复三元组：**{chk.get('dup_cross_split', 0):,}** 条",
+            f"- 自环三元组（h = t）：**{chk.get('self_loops', 0):,}** 条",
+            f"- 度数为 1 的悬挂实体：**{chk.get('deg1_entities', 0):,}** 个",
+            f"- Test 冷启动实体：**{chk.get('test_unseen_entities', 0):,}** 个（涉及 {chk.get('test_unseen_triples', 0):,} 条三元组）",
+        ]
+        if lk.get("available"):
+            md_lines.append(
+                f"- Test 实体对泄漏：逆向 (t, h) **{lk['rev_pct']}%**，同向 (h, t) **{lk['same_pct']}%**，合计 **{lk['either_pct']}%**"
+            )
+        md_lines += [
+            "",
+            "## 3. 关系基数与语义模式",
+            f"- 基数分布：1-1 = {cards.get('1-1', 0)}，1-N = {cards.get('1-N', 0)}，N-1 = {cards.get('N-1', 0)}，N-N = {cards.get('N-N', 0)}",
+            f"- 语义模式占比：反对称 {pats.get('anti', {}).get('pct', 0)}% · 成对逆关系 {pats.get('inv', {}).get('pct', 0)}% · 对称 {pats.get('sym', {}).get('pct', 0)}% · 混合 {pats.get('mixed', {}).get('pct', 0)}%",
+            f"- 建模建议：{diag.get('patterns', {}).get('tip', '')}",
+        ]
+        return {"format": "md", "filename": f"{slug}-report.md", "text": "\n".join(md_lines) + "\n"}
+
+    # EA report
+    ps = m["pair_splits"]
+    ns = base.get("name_sim", {}).get("stats", {})
+    ss = base.get("struct_sim", {}).get("stats", {})
+    if fmt == "latex":
+        tex = "\n".join([
+            r"\begin{table}[t]",
+            r"\centering",
+            r"\small",
+            f"\\caption{{Entity alignment statistics of {_tex_esc(ds)}.}}",
+            r"\begin{tabular}{lrr}",
+            r"\toprule",
+            r"Metric & KG$_1$ & KG$_2$ \\",
+            r"\midrule",
+            f"Entities & {m['entities'][0]:,} & {m['entities'][1]:,} \\\\",
+            f"Relations & {m['relations'][0]:,} & {m['relations'][1]:,} \\\\",
+            f"Rel. Triples & {m['rel_triples'][0]:,} & {m['rel_triples'][1]:,} \\\\",
+            f"Avg. / Median Degree & {m['avg_degree'][0]:.2f} / {m['median_degree'][0]} & {m['avg_degree'][1]:.2f} / {m['median_degree'][1]} \\\\",
+            f"Aligned Coverage & {m['align_cov'][0]}\\% & {m['align_cov'][1]}\\% \\\\",
+            r"\midrule",
+            f"Alignment Pairs (Train/Valid/Test) & \\multicolumn{{2}}{{r}}{{{m['align_total']:,} ({ps['train']:,}/{ps['valid']:,}/{ps['test']:,})}} \\\\",
+            f"Name Exact Match / $\\ge 0.5$ & \\multicolumn{{2}}{{r}}{{{ns.get('exact', 0)}\\% / {ns.get('ge50', 0)}\\%}} \\\\",
+            f"1-Hop Struct. Jaccard (Med. / Zero) & \\multicolumn{{2}}{{r}}{{{ss.get('median', 0)} / {ss.get('zero_pct', 0)}\\%}} \\\\",
+            r"\bottomrule",
+            r"\end{tabular}",
+            r"\end{table}",
+        ])
+        return {"format": "latex", "filename": f"{slug}-ea-stats.tex", "text": tex}
+
+    md_lines = [
+        f"# {ds} · 实体对齐数据集体检报告",
+        "",
+        "| 指标 | 左图 (KG1) | 右图 (KG2) |",
+        "|---|---:|---:|",
+        f"| 实体数 | {m['entities'][0]:,} | {m['entities'][1]:,} |",
+        f"| 关系数 | {m['relations'][0]:,} | {m['relations'][1]:,} |",
+        f"| 关系三元组 | {m['rel_triples'][0]:,} | {m['rel_triples'][1]:,} |",
+        f"| 平均度 / 中位数 | {m['avg_degree'][0]:.2f} / {m['median_degree'][0]} | {m['avg_degree'][1]:.2f} / {m['median_degree'][1]} |",
+        f"| 对齐覆盖率 | {m['align_cov'][0]}% | {m['align_cov'][1]}% |",
+        "",
+        f"- 对齐对总数：**{m['align_total']:,}**（Train {ps['train']:,} / Valid {ps['valid']:,} / Test {ps['test']:,}）",
+        f"- 名称相似度（name bias）：完全一致 **{ns.get('exact', 0)}%**，Jaccard ≥ 0.5 占 **{ns.get('ge50', 0)}%**",
+        f"- 1 跳结构同构度：中位数 **{ss.get('median', 0)}**，0 共同已对齐邻居占 **{ss.get('zero_pct', 0)}%**",
+    ]
+    return {"format": "md", "filename": f"{slug}-ea-report.md", "text": "\n".join(md_lines) + "\n"}
+
+
+def _void_view_hrt(hrt):
+    c = np.ascontiguousarray(hrt, dtype=np.int32)
+    return c.view(np.dtype((np.void, 12))).ravel()
+
+
+def _exclude_triples(arr, ref_sorted_void):
+    if len(arr) == 0 or len(ref_sorted_void) == 0:
+        return arr
+    v = _void_view_hrt(arr)
+    pos = np.searchsorted(ref_sorted_void, v)
+    valid = pos < len(ref_sorted_void)
+    hit = np.zeros(len(arr), dtype=bool)
+    if valid.any():
+        hit[valid] = ref_sorted_void[pos[valid]] == v[valid]
+    return arr[~hit]
+
+
+def clean_lp_dataset(index, options=None, dataset_name="kg-dataset", dry_run=False):
+    """基于紧凑 CSR / int32 数组做向量化数据清洗，支持预览计数（dry_run）或直接打包清洗后 ZIP。"""
+    if not index or index.get("task") != "lp":
+        raise AnalyzeError("一键清洗目前仅支持链路预测数据集。")
+    opts = options or {}
+    do_dedup = bool(opts.get("dedup", True))
+    do_no_sl = bool(opts.get("remove_self_loops", True))
+    do_no_leak = bool(opts.get("remove_rev_leakage", False))
+    do_no_unseen = bool(opts.get("remove_unseen_eval", False))
+    do_auto_split = bool(opts.get("auto_split", False))
+
+    i2e, i2r = index["i2e"], index["i2r"]
+    NE = len(i2e)
+    out_ptr, out_dst, out_rel = index["out_ptr"], index["out_dst"], index["out_rel"]
+    if len(out_dst) > 0:
+        tr_h = np.repeat(np.arange(NE, dtype=np.int32), np.diff(out_ptr))
+        TR = np.column_stack([tr_h, out_rel, out_dst]).astype(np.int32, copy=False)
+    else:
+        TR = np.empty((0, 3), dtype=np.int32)
+    VA = index.get("va_hrt")
+    TE = index.get("te_hrt")
+    VA = VA.copy() if (VA is not None and len(VA)) else np.empty((0, 3), dtype=np.int32)
+    TE = TE.copy() if (TE is not None and len(TE)) else np.empty((0, 3), dtype=np.int32)
+
+    before = {"train": len(TR), "valid": len(VA), "test": len(TE), "total": len(TR) + len(VA) + len(TE)}
+    stats = {"self_loops_removed": 0, "dups_removed": 0, "leakage_removed": 0, "unseen_removed": 0}
+
+    # 若要求自动重新划分（或原数据无 valid/test）
+    if do_auto_split:
+        chunks = [a for a in (TR, VA, TE) if len(a)]
+        comb = np.vstack(chunks) if chunks else np.empty((0, 3), dtype=np.int32)
+        if do_no_sl and len(comb):
+            m = comb[:, 0] != comb[:, 2]
+            stats["self_loops_removed"] += int((~m).sum())
+            comb = comb[m]
+        if do_dedup and len(comb):
+            n0 = len(comb)
+            comb = unique_triples(comb)
+            stats["dups_removed"] += n0 - len(comb)
+        rng = np.random.default_rng(42)
+        perm = rng.permutation(len(comb))
+        comb = comb[perm]
+        n_tot = len(comb)
+        n_va = max(1, int(n_tot * 0.1)) if n_tot >= 10 else 0
+        n_te = max(1, int(n_tot * 0.1)) if n_tot >= 10 else 0
+        n_tr = n_tot - n_va - n_te
+        TR, VA, TE = comb[:n_tr], comb[n_tr:n_tr + n_va], comb[n_tr + n_va:]
+    else:
+        if do_no_sl:
+            for name_k, arr in (("TR", TR), ("VA", VA), ("TE", TE)):
+                if len(arr):
+                    m = arr[:, 0] != arr[:, 2]
+                    stats["self_loops_removed"] += int((~m).sum())
+                    if name_k == "TR": TR = arr[m]
+                    elif name_k == "VA": VA = arr[m]
+                    else: TE = arr[m]
+        if do_dedup:
+            n0 = len(TR) + len(VA) + len(TE)
+            TR = unique_triples(TR) if len(TR) else TR
+            tr_v = np.unique(_void_view_hrt(TR)) if len(TR) else np.empty(0, dtype=np.dtype((np.void, 12)))
+            if len(VA):
+                VA = unique_triples(VA)
+                VA = _exclude_triples(VA, tr_v)
+            trva_v = np.unique(np.concatenate([tr_v, _void_view_hrt(VA)])) if len(VA) else tr_v
+            if len(TE):
+                TE = unique_triples(TE)
+                TE = _exclude_triples(TE, trva_v)
+            stats["dups_removed"] += n0 - (len(TR) + len(VA) + len(TE))
+
+    # 移除 valid/test 中两端实体已在 train 出现过（逆向 (t,h) 或同向 (h,t)）的泄漏边
+    if do_no_leak and len(TR) > 0:
+        ne64 = np.int64(max(1, NE))
+        tr_pk = np.unique(TR[:, 0].astype(np.int64) * ne64 + TR[:, 2].astype(np.int64))
+        for name_k, arr in (("VA", VA), ("TE", TE)):
+            if len(arr) == 0:
+                continue
+            fwd = arr[:, 0].astype(np.int64) * ne64 + arr[:, 2].astype(np.int64)
+            rev = arr[:, 2].astype(np.int64) * ne64 + arr[:, 0].astype(np.int64)
+            p1 = np.searchsorted(tr_pk, fwd)
+            p2 = np.searchsorted(tr_pk, rev)
+            m1 = (p1 < len(tr_pk)) & (tr_pk[np.minimum(p1, len(tr_pk) - 1)] == fwd)
+            m2 = (p2 < len(tr_pk)) & (tr_pk[np.minimum(p2, len(tr_pk) - 1)] == rev)
+            keep = ~(m1 | m2)
+            stats["leakage_removed"] += int((~keep).sum())
+            if name_k == "VA": VA = arr[keep]
+            else: TE = arr[keep]
+
+    # 移除 valid/test 中包含 train 未见实体或关系的冷启动三元组
+    if do_no_unseen and len(TR) > 0:
+        tr_e = np.zeros(NE, dtype=bool)
+        tr_e[TR[:, 0]] = True
+        tr_e[TR[:, 2]] = True
+        tr_r = np.zeros(max(1, len(i2r)), dtype=bool)
+        tr_r[TR[:, 1]] = True
+        for name_k, arr in (("VA", VA), ("TE", TE)):
+            if len(arr) == 0:
+                continue
+            keep = tr_e[arr[:, 0]] & tr_e[arr[:, 2]] & tr_r[arr[:, 1]]
+            stats["unseen_removed"] += int((~keep).sum())
+            if name_k == "VA": VA = arr[keep]
+            else: TE = arr[keep]
+
+    after = {"train": len(TR), "valid": len(VA), "test": len(TE), "total": len(TR) + len(VA) + len(TE)}
+    summary = {"before": before, "after": after, "removed": stats, "total_removed": before["total"] - after["total"]}
+    if dry_run:
+        return summary
+
+    def _encode_split(arr):
+        if len(arr) == 0:
+            return b""
+        chunks = []
+        for h_i, r_i, t_i in arr.tolist():
+            chunks.append(f"{i2e[h_i]}\t{i2r[r_i]}\t{i2e[t_i]}\n")
+        return "".join(chunks).encode("utf-8")
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("train.txt", _encode_split(TR))
+        if len(VA) > 0 or before["valid"] > 0 or do_auto_split:
+            zf.writestr("valid.txt", _encode_split(VA))
+        if len(TE) > 0 or before["test"] > 0 or do_auto_split:
+            zf.writestr("test.txt", _encode_split(TE))
+        report_txt = (
+            f"Dataset: {dataset_name}\n"
+            f"Before: train={before['train']:,}, valid={before['valid']:,}, test={before['test']:,}, total={before['total']:,}\n"
+            f"After:  train={after['train']:,}, valid={after['valid']:,}, test={after['test']:,}, total={after['total']:,}\n"
+            f"Removed self-loops: {stats['self_loops_removed']:,}\n"
+            f"Removed duplicates (incl. cross-split): {stats['dups_removed']:,}\n"
+            f"Removed eval leakage pairs: {stats['leakage_removed']:,}\n"
+            f"Removed unseen entity/relation eval triples: {stats['unseen_removed']:,}\n"
+            f"Auto-split 80/10/10: {do_auto_split}\n"
+        )
+        zf.writestr("clean_report.txt", report_txt.encode("utf-8"))
+    return summary, zbuf.getvalue()
 
 
 # ---- 内置示例（直接流式读取仓库 data/ 下的公开数据集） ----

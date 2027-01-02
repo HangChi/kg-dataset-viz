@@ -56,6 +56,10 @@ try {
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
   const __exp = document.getElementById('nav-export');
   if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
+  const __rep = document.getElementById('nav-report');
+  if (__rep) __rep.style.display = '';
+  const __cln = document.getElementById('nav-clean');
+  if (__cln) __cln.style.display = '';
 }
 """
 
@@ -74,6 +78,8 @@ UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
+      <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
+      <a class="cmp-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
@@ -86,6 +92,7 @@ UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
+      <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
@@ -117,6 +124,19 @@ EXPLORE_CSS = """
 .d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
 .d-acts button{font:11.5px inherit; padding:4px 9px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#3a362f; cursor:pointer}
 .d-acts button:hover{background:#eee7d8; border-color:#c8bfae}
+.kg-modal-bg{position:fixed; inset:0; background:rgba(24,20,14,.42); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
+.kg-modal-bg.open{display:flex}
+.kg-modal{background:#fffdf8; border:1px solid var(--line-2); border-radius:14px; width:min(740px, 96vw); max-height:86vh; overflow:auto; padding:20px 22px; box-shadow:0 18px 50px rgba(20,15,8,.22)}
+.kg-modal-h{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px}
+.kg-modal-h h3{margin:0; font-size:16px; font-weight:650}
+.kg-modal pre{background:#f7f4ec; border:1px solid var(--line); border-radius:9px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#2b2823; margin:10px 0}
+.kg-modal .m-tabs{display:flex; gap:6px; flex-wrap:wrap}
+.kg-modal .m-tabs button{font:12px inherit; padding:4px 11px; border-radius:99px; border:1px solid var(--line-2); background:#fff; color:#4d4840; cursor:pointer}
+.kg-modal .m-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
+.kg-modal .m-opts{display:flex; flex-direction:column; gap:8px; margin:10px 0; font-size:13px}
+.kg-modal .m-opts label{display:flex; align-items:center; gap:8px; cursor:pointer}
+.kg-modal .m-sum{background:#f6f2e8; border:1px solid var(--line); border-radius:9px; padding:10px 12px; font-size:12.5px; line-height:1.7; margin:10px 0}
+.kg-modal .m-acts{display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap}
 """
 
 LP_EXPLORE_HTML = """  <div class="card graph-card">
@@ -341,6 +361,102 @@ LP_EXPLORE_JS = """
       };
     };
   }
+
+  // ---- 体检报告 / LaTeX 导出 + 一键数据清洗导出 ----
+  (function initTools(){
+    const modal = document.createElement('div');
+    modal.className = 'kg-modal-bg';
+    modal.innerHTML = '<div class="kg-modal" id="kg-modal-box"></div>';
+    document.body.appendChild(modal);
+    modal.addEventListener('click', ev => { if (ev.target === modal) modal.classList.remove('open'); });
+    const box = modal.querySelector('#kg-modal-box');
+
+    async function openReport(fmtInit){
+      let curFmt = fmtInit || 'latex';
+      modal.classList.add('open');
+      async function loadFmt(f){
+        curFmt = f;
+        box.innerHTML = `<div class="kg-modal-h"><h3>数据集体检报告与论文表格导出</h3><button class="exp-btn" id="m-close">关闭</button></div>
+          <div class="m-tabs"><button data-f="latex" class="${f==='latex'?'on':''}">LaTeX 论文表</button><button data-f="md" class="${f==='md'?'on':''}">Markdown 报告</button><button data-f="json" class="${f==='json'?'on':''}">结构化 JSON</button></div>
+          <pre id="m-pre">加载中…</pre>
+          <div class="m-acts"><button class="exp-btn pri" id="m-copy">一键复制</button><a class="exp-btn" id="m-dl" style="text-decoration:none" href="/api/report/${encodeURIComponent(rid)}?format=${f}&download=1">下载文件</a><span class="exp-msg" id="m-msg"></span></div>`;
+        box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+        box.querySelectorAll('.m-tabs button').forEach(b => b.onclick = () => loadFmt(b.dataset.f));
+        const r = await fetch('/api/report/' + encodeURIComponent(rid) + '?format=' + encodeURIComponent(f));
+        const j = await r.json();
+        box.querySelector('#m-pre').textContent = j.text || j.error || '';
+        box.querySelector('#m-copy').onclick = async () => {
+          try { await navigator.clipboard.writeText(j.text || ''); box.querySelector('#m-msg').textContent = '已复制到剪贴板'; }
+          catch (e){ box.querySelector('#m-msg').textContent = '复制失败，请手动全选复制'; }
+        };
+      }
+      loadFmt(curFmt);
+    }
+
+    async function openClean(){
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>一键清洗并导出标准三元组 ZIP</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-opts">
+          <label><input type="checkbox" id="c-dedup" checked> 去除重复三元组（含 train / valid / test 跨划分去重）</label>
+          <label><input type="checkbox" id="c-sl" checked> 移除自环三元组（h = t）</label>
+          <label><input type="checkbox" id="c-leak"> 移除验证/测试集实体对泄漏（去除 (h,t) 或 (t,h) 已在 train 出现的评测边，类 FB15k-237 清洗）</label>
+          <label><input type="checkbox" id="c-unseen"> 移除验证/测试集冷启动三元组（去除 train 未出现的实体或关系）</label>
+          <label><input type="checkbox" id="c-split"> 重新随机切分 Train / Valid / Test（80% / 10% / 10%，适合单文件无划分数据）</label>
+        </div>
+        <div class="m-sum" id="c-sum">正在预览清洗效果…</div>
+        <div class="m-acts">
+          <button class="exp-btn pri" id="c-dl">下载清洗后 ZIP（含 clean_report.txt）</button>
+          <span class="exp-msg" id="c-msg"></span>
+        </div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      const getOpts = () => ({
+        dedup: box.querySelector('#c-dedup').checked,
+        remove_self_loops: box.querySelector('#c-sl').checked,
+        remove_rev_leakage: box.querySelector('#c-leak').checked,
+        remove_unseen_eval: box.querySelector('#c-unseen').checked,
+        auto_split: box.querySelector('#c-split').checked,
+      });
+      async function preview(){
+        const s = box.querySelector('#c-sum');
+        s.textContent = '正在计算清洗前后统计…';
+        try {
+          const r = await fetch('/api/clean/' + encodeURIComponent(rid), {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(Object.assign({dry_run: true}, getOpts())),
+          });
+          const j = await r.json();
+          if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+          const b = j.before, a = j.after, rm = j.removed;
+          s.innerHTML = `<b>清洗前</b>：Train ${fmt(b.train)} · Valid ${fmt(b.valid)} · Test ${fmt(b.test)}（合计 ${fmt(b.total)}）<br>`
+            + `<b>清洗后</b>：Train ${fmt(a.train)} · Valid ${fmt(a.valid)} · Test ${fmt(a.test)}（合计 ${fmt(a.total)}，共移除 <b>${fmt(j.total_removed)}</b> 条）<br>`
+            + `<span style="color:var(--muted)">明细：去重 ${fmt(rm.dups_removed)} · 自环 ${fmt(rm.self_loops_removed)} · 泄漏 ${fmt(rm.leakage_removed)} · 冷启动 ${fmt(rm.unseen_removed)}</span>`;
+        } catch (e){ s.textContent = '预览失败：' + e.message; }
+      }
+      box.querySelectorAll('.m-opts input').forEach(cb => cb.onchange = preview);
+      box.querySelector('#c-dl').onclick = async () => {
+        const msg = box.querySelector('#c-msg');
+        msg.textContent = '正在打包清洗后的 ZIP…';
+        try {
+          const r = await fetch('/api/clean/' + encodeURIComponent(rid), {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(Object.assign({dry_run: false}, getOpts())),
+          });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const blob = await r.blob();
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = (B.meta.dataset || 'kg-dataset') + '-cleaned.zip';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+          msg.textContent = '已开始下载';
+        } catch (e){ msg.textContent = '下载失败：' + e.message; }
+      };
+      preview();
+    }
+
+    if (el('nav-report')) el('nav-report').addEventListener('click', ev => { ev.preventDefault(); openReport('latex'); });
+    if (el('nav-clean')) el('nav-clean').addEventListener('click', ev => { ev.preventDefault(); openClean(); });
+  })();
 })();
 """
 
@@ -434,6 +550,31 @@ EA_EXPLORE_JS = """
       slot.innerHTML = `<div class="d-acts"><button data-act="seed">以此实体为双图种子</button></div>`;
       slot.querySelector('[data-act="seed"]').onclick = () => loadEASeed(d.eid, d.s);
     };
+  }
+  if (el('nav-report')){
+    const modal = document.createElement('div');
+    modal.className = 'kg-modal-bg';
+    modal.innerHTML = '<div class="kg-modal" id="kg-modal-box"></div>';
+    document.body.appendChild(modal);
+    modal.addEventListener('click', ev => { if (ev.target === modal) modal.classList.remove('open'); });
+    const box = modal.querySelector('#kg-modal-box');
+    async function loadEAFmt(f){
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>实体对齐数据集体检报告与论文表格导出</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-tabs"><button data-f="latex" class="${f==='latex'?'on':''}">LaTeX 论文表</button><button data-f="md" class="${f==='md'?'on':''}">Markdown 报告</button><button data-f="json" class="${f==='json'?'on':''}">结构化 JSON</button></div>
+        <pre id="m-pre">加载中…</pre>
+        <div class="m-acts"><button class="exp-btn pri" id="m-copy">一键复制</button><a class="exp-btn" style="text-decoration:none" href="/api/report/${encodeURIComponent(rid)}?format=${f}&download=1">下载文件</a><span class="exp-msg" id="m-msg"></span></div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      box.querySelectorAll('.m-tabs button').forEach(b => b.onclick = () => loadEAFmt(b.dataset.f));
+      const r = await fetch('/api/report/' + encodeURIComponent(rid) + '?format=' + encodeURIComponent(f));
+      const j = await r.json();
+      box.querySelector('#m-pre').textContent = j.text || j.error || '';
+      box.querySelector('#m-copy').onclick = async () => {
+        try { await navigator.clipboard.writeText(j.text || ''); box.querySelector('#m-msg').textContent = '已复制到剪贴板'; }
+        catch (e){ box.querySelector('#m-msg').textContent = '复制失败，请手动全选复制'; }
+      };
+    }
+    el('nav-report').addEventListener('click', ev => { ev.preventDefault(); loadEAFmt('latex'); });
   }
 })();
 """

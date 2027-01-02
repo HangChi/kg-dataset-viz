@@ -500,6 +500,25 @@ class Handler(BaseHTTPRequestHandler):
                 if job is None:
                     return self.send_json({"error": "分析任务不存在或已过期"}, 404)
                 return self.send_json(job)
+            if path.startswith("/api/report/"):
+                rid = path[len("/api/report/"):]
+                entry = get_entry(rid)
+                if entry is None:
+                    return self.send_json({"error": "结果已过期或不存在"}, 404)
+                fmt = qget("format", "md")
+                rep = A.format_dataset_report(entry["payload"], fmt=fmt)
+                if qget("download", "") == "1":
+                    body = rep["text"].encode("utf-8")
+                    ctype = "application/json; charset=utf-8" if fmt == "json" else "text/plain; charset=utf-8"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Disposition", f'attachment; filename="{rep["filename"]}"')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                return self.send_json(rep)
             if path.startswith("/api/export/"):
                 rid = path[len("/api/export/"):]
                 entry = get_entry(rid)
@@ -637,6 +656,27 @@ class Handler(BaseHTTPRequestHandler):
                 payload = A.analyze(files, mapping, task, name)
                 rid = store_result(payload)
                 return self.send_json({"id": rid, "task": payload["task"], "elapsed": round(time.time() - t0, 1)})
+
+            if path.startswith("/api/clean/"):
+                rid = path[len("/api/clean/"):]
+                entry = get_entry(rid)
+                if entry is None or not entry.get("index"):
+                    return self.send_json({"error": "结果已过期或无索引"}, 404)
+                req = self.read_json()
+                ds_name = entry["payload"]["base"]["meta"].get("dataset") or "kg-dataset"
+                if req.get("dry_run"):
+                    summary = A.clean_lp_dataset(entry["index"], req, dataset_name=ds_name, dry_run=True)
+                    return self.send_json(summary)
+                _, zip_bytes = A.clean_lp_dataset(entry["index"], req, dataset_name=ds_name, dry_run=False)
+                ascii_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ds_name).strip("-") or "kg-dataset"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Disposition", f'attachment; filename="{ascii_slug}-cleaned.zip"')
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+                return
 
             if path.startswith("/api/expand/"):
                 rid = path[len("/api/expand/"):]
