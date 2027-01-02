@@ -163,12 +163,14 @@ LP_EXPLORE_JS = """
   function bindAC(inputId, dropId, onPick){
     const inp = el(inputId), drop = el(dropId);
     if (!inp || !drop) return;
-    let timer = null;
+    let timer = null, seq = 0;
     async function query(q){
+      const mySeq = ++seq;
       try {
         const r = await fetch('/api/search/' + encodeURIComponent(rid) + '?q=' + encodeURIComponent(q) + '&limit=15');
-        if (!r.ok) return;
+        if (!r.ok || mySeq !== seq) return;
         const j = await r.json();
+        if (mySeq !== seq) return;
         const items = j.items || [];
         if (!items.length){ drop.innerHTML = '<div class="exp-opt"><span class="nm" style="color:var(--faint)">无匹配实体</span></div>'; drop.classList.add('open'); return; }
         drop.innerHTML = items.map(it =>
@@ -187,10 +189,14 @@ LP_EXPLORE_JS = """
     }
     inp.addEventListener('input', () => {
       delete inp.dataset.eid;
+      ++seq;
       clearTimeout(timer);
-      timer = setTimeout(() => query(inp.value), 160);
+      timer = setTimeout(() => query(inp.value), 120);
     });
-    inp.addEventListener('focus', () => query(inp.value));
+    inp.addEventListener('focus', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => query(inp.value), 60);
+    });
     inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
   }
 
@@ -298,12 +304,14 @@ EA_EXPLORE_JS = """
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
 
-  let timer = null;
+  let timer = null, seq = 0;
   async function query(q){
+    const mySeq = ++seq;
     try {
       const r = await fetch('/api/search/' + encodeURIComponent(rid) + '?q=' + encodeURIComponent(q) + '&limit=16');
-      if (!r.ok) return;
+      if (!r.ok || mySeq !== seq) return;
       const j = await r.json();
+      if (mySeq !== seq) return;
       const items = j.items || [];
       if (!items.length){ drop.innerHTML = '<div class="exp-opt"><span class="nm" style="color:var(--faint)">无匹配实体</span></div>'; drop.classList.add('open'); return; }
       drop.innerHTML = items.map(it =>
@@ -320,8 +328,8 @@ EA_EXPLORE_JS = """
     } catch (e){}
   }
   if (inp && drop){
-    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 160); });
-    inp.addEventListener('focus', () => query(inp.value));
+    inp.addEventListener('input', () => { ++seq; clearTimeout(timer); timer = setTimeout(() => query(inp.value), 120); });
+    inp.addEventListener('focus', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 60); });
     inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
   }
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
