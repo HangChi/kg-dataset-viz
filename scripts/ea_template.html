@@ -8,7 +8,7 @@
 :root{
   --bg:#f5f6f8; --card:#ffffff; --ink:#111827; --muted:#4b5563; --faint:#6b7280;
   --line:#e5e7eb; --line-2:#d1d5db; --accent:#2563eb; --accent-2:#1d4ed8;
-  --s1:#2563eb; --s2:#d97706; --s3:#059669; --ea:#0f766e;
+  --s1:#3b82f6; --s2:#f59e0b; --s3:#10b981; --ea:#0f766e;
   --mono:"SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 *{box-sizing:border-box}
@@ -66,14 +66,31 @@ h1{font-size:clamp(24px, 3vw, 32px); line-height:1.2; letter-spacing:-.02em; mar
 .stat .v{font-size:34px; font-weight:650; letter-spacing:-.025em; line-height:1.2; margin:6px 0 4px; font-variant-numeric:tabular-nums}
 .stat .c{font-size:12px; color:var(--muted)}
 
-.splitbar{display:flex; gap:3px; height:16px; margin:6px 0 12px}
-.splitbar .seg{height:100%; border-radius:3px; min-width:3px}
-.split-legend{display:flex; flex-wrap:wrap; gap:22px}
-.sl{display:flex; align-items:center; gap:7px; font-size:12.5px}
-.sl i{width:9px; height:9px; border-radius:2px; display:inline-block}
-.sl b{font-weight:600}
-.sl span{font-family:var(--mono); font-variant-numeric:tabular-nums}
-.sl em{font-style:normal; color:var(--faint); font-size:11.5px}
+.split-card{display:flex; flex-direction:column}
+.splitbar{display:flex; gap:3px; height:10px; margin:4px 0 14px; border-radius:99px; overflow:hidden; background:#eef0f3}
+.splitbar .seg{height:100%; border-radius:3px; min-width:4px}
+.splitbar .seg:first-child{border-top-left-radius:99px; border-bottom-left-radius:99px}
+.splitbar .seg:last-child{border-top-right-radius:99px; border-bottom-right-radius:99px}
+.split-legend{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px}
+.sl{display:flex; flex-direction:column; gap:2px; padding:10px 12px; border-radius:10px; background:#f8fafc; border:1px solid var(--line)}
+.sl-top{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted)}
+.sl-top i{width:8px; height:8px; border-radius:50%; display:inline-block; flex:0 0 auto}
+.sl-top b{font-weight:600; color:var(--ink)}
+.sl-top em{font-style:normal; margin-left:auto; font-family:var(--mono); font-size:11.5px; color:var(--faint)}
+.sl-val{font:650 20px/1.25 var(--mono); color:var(--ink); letter-spacing:-.02em; font-variant-numeric:tabular-nums; margin-top:2px}
+.sl-sub{font-size:11px; color:var(--faint)}
+.cov-box{margin-top:16px; padding-top:14px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:10px}
+.cov-title{font-size:12px; font-weight:600; color:var(--ink); display:flex; justify-content:space-between; align-items:baseline}
+.cov-title span{font-weight:400; font-size:11.5px; color:var(--faint)}
+.cov-row{display:flex; flex-direction:column; gap:5px}
+.cov-meta{display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:12px}
+.cov-meta .lbl{color:var(--muted); display:inline-flex; align-items:center; gap:6px}
+.cov-meta .num{font-family:var(--mono); font-size:11.5px; color:var(--ink)}
+.cov-meta .num em{font-style:normal; color:var(--faint); margin-left:6px}
+.cov-track{height:7px; border-radius:99px; background:#eef0f3; overflow:hidden}
+.cov-fill{height:100%; border-radius:99px}
+.pair-note{margin-top:auto; padding-top:12px; font-size:12px; color:var(--faint); line-height:1.55}
+.pair-note b{color:var(--muted); font-weight:600}
 
 .grid-2{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px}
 .chart{width:100%; height:auto; display:block; overflow:visible}
@@ -291,11 +308,12 @@ __CHIPS__
       <div class="card-head"><span class="t">两侧图谱对照</span><span class="s">左图 vs 右图</span></div>
       <table class="cmp" id="cmp-table"></table>
     </div>
-    <div class="card">
-      <div class="card-head"><span class="t">对齐对划分 Train / Valid / Test</span><span class="s">按对齐对数统计</span></div>
+    <div class="card split-card">
+      <div class="card-head"><span class="t">对齐对划分 Train / Valid / Test</span><span class="s" id="pair-total-s">按对齐对数统计</span></div>
       <div class="splitbar" id="split-bar"></div>
       <div class="split-legend" id="split-legend"></div>
-      <div class="cap" id="pair-cap"></div>
+      <div class="cov-box" id="cov-box"></div>
+      <div class="pair-note" id="pair-cap"></div>
     </div>
   </div>
 </section>
@@ -445,13 +463,27 @@ function hideTip(){ tip.style('opacity', 0); }
 
   const ps = m.pair_splits, tot = m.align_total || 1;
   const cols = {train:'var(--s1)', valid:'var(--s2)', test:'var(--s3)'};
+  const roles = {train:'监督种子', valid:'验证调参', test:'检索评测'};
+  if (el('pair-total-s')) el('pair-total-s').textContent = `共 ${fmt(m.align_total)} 对`;
   el('split-bar').innerHTML = ['train','valid','test'].filter(k => ps[k] > 0).map(k =>
     `<div class="seg" style="flex:${ps[k]};background:${cols[k]}" title="${k} ${fmt(ps[k])}"></div>`).join('');
   el('split-legend').innerHTML = ['train','valid','test'].map(k =>
-    `<div class="sl"><i style="background:${cols[k]}"></i><b>${k[0].toUpperCase()+k.slice(1)}</b><span>${fmt(ps[k])}</span><em>${(100*ps[k]/tot).toFixed(0)}%</em></div>`).join('');
-  el('pair-cap').innerHTML = `对齐对是<b>两张图之间的 1-1 映射</b>：每一对 (e<sub>左</sub>, e<sub>右</sub>) 指向现实中的同一个对象。` +
-    `训练用 train 对齐对做监督，valid 调参，test 评测（报告 Hits@1 / MRR）。` +
-    `对齐实体覆盖左图 <b>${m.align_cov[0]}%</b>、右图 <b>${m.align_cov[1]}%</b>——其余实体没有对齐标注，是「未标注」而非「一定不对齐」。`;
+    `<div class="sl"><div class="sl-top"><i style="background:${cols[k]}"></i><b>${k[0].toUpperCase()+k.slice(1)}</b><em>${(100*ps[k]/tot).toFixed(0)}%</em></div><div class="sl-val">${fmt(ps[k])}</div><div class="sl-sub">${roles[k]}</div></div>`).join('');
+  if (el('cov-box')){
+    const unA = Math.max(0, m.entities[0] - m.align_total);
+    const unB = Math.max(0, m.entities[1] - m.align_total);
+    el('cov-box').innerHTML = `
+      <div class="cov-title">实体对齐覆盖率<span>已标注占该侧全图实体比例</span></div>
+      <div class="cov-row">
+        <div class="cov-meta"><span class="lbl"><i class="dotA" style="margin-right:0"></i>${esc(m.left)}</span><span class="num"><b>${m.align_cov[0]}%</b><em>未标注 ${fmt(unA)}</em></span></div>
+        <div class="cov-track"><div class="cov-fill" style="width:${Math.min(100, m.align_cov[0])}%;background:#3b82f6"></div></div>
+      </div>
+      <div class="cov-row">
+        <div class="cov-meta"><span class="lbl"><i class="dotB" style="margin-right:0"></i>${esc(m.right)}</span><span class="num"><b>${m.align_cov[1]}%</b><em>未标注 ${fmt(unB)}</em></span></div>
+        <div class="cov-track"><div class="cov-fill" style="width:${Math.min(100, m.align_cov[1])}%;background:#ea580c"></div></div>
+      </div>`;
+  }
+  el('pair-cap').innerHTML = `对齐对是两张图之间的 <b>1-1 映射</b>；未覆盖实体属「未标注」，并非负例。`;
 })();
 
 /* ================= 02 charts ================= */
