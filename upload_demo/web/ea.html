@@ -312,6 +312,7 @@ try {
 const B = __res.base;
 const fmt = d3.format(",");
 const el = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tip = d3.select('#tip');
 function showTip(html, e){ tip.html(html).style('opacity', 1); moveTip(e); }
 function moveTip(e){
@@ -337,7 +338,7 @@ function hideTip(){ tip.style('opacity', 0); }
   el('st-tric').textContent = `左 ${fmt(m.rel_triples[0])} · 右 ${fmt(m.rel_triples[1])}` + ((m.attr_triples[0] + m.attr_triples[1]) ? `（另有属性三元组 ${fmt(m.attr_triples[0] + m.attr_triples[1])}）` : '');
 
   el('cmp-table').innerHTML = `
-    <thead><tr><th>指标</th><th><i class="dotA"></i>${m.left}</th><th><i class="dotB"></i>${m.right}</th></tr></thead>
+    <thead><tr><th>指标</th><th><i class="dotA"></i>${esc(m.left)}</th><th><i class="dotB"></i>${esc(m.right)}</th></tr></thead>
     <tbody>
       <tr><td>实体数</td><td><b>${fmt(m.entities[0])}</b></td><td><b>${fmt(m.entities[1])}</b></td></tr>
       <tr><td>关系三元组</td><td><b>${fmt(m.rel_triples[0])}</b></td><td><b>${fmt(m.rel_triples[1])}</b></td></tr>
@@ -347,9 +348,9 @@ function hideTip(){ tip.style('opacity', 0); }
       <tr><td>最大度</td><td><b>${fmt(m.max_degree[0])}</b></td><td><b>${fmt(m.max_degree[1])}</b></td></tr>
     </tbody>`;
 
-  const ps = m.pair_splits, tot = m.align_total;
+  const ps = m.pair_splits, tot = m.align_total || 1;
   const cols = {train:'var(--s1)', valid:'var(--s2)', test:'var(--s3)'};
-  el('split-bar').innerHTML = ['train','valid','test'].map(k =>
+  el('split-bar').innerHTML = ['train','valid','test'].filter(k => ps[k] > 0).map(k =>
     `<div class="seg" style="flex:${ps[k]};background:${cols[k]}" title="${k} ${fmt(ps[k])}"></div>`).join('');
   el('split-legend').innerHTML = ['train','valid','test'].map(k =>
     `<div class="sl"><i style="background:${cols[k]}"></i><b>${k[0].toUpperCase()+k.slice(1)}</b><span>${fmt(ps[k])}</span><em>${(100*ps[k]/tot).toFixed(0)}%</em></div>`).join('');
@@ -359,7 +360,9 @@ function hideTip(){ tip.style('opacity', 0); }
 /* ================= 02 charts ================= */
 (function(){
   // ---- 关系频次：左右各一张 ----
-  function relBar(id, data, colorA, colorB){
+  function relBar(id, rawData, colorA, colorB){
+    const data = (rawData || []).slice(0, 8);
+    if (!data.length) return;
     const W = 560, H = 312, m = {t:6, r:56, l:124, b:8};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const x = d3.scaleLinear().domain([0, d3.max(data, d => d.n)]).range([0, iw]).nice();
@@ -388,12 +391,13 @@ function hideTip(){ tip.style('opacity', 0); }
   // ---- 度分布 CCDF 双线 ----
   (function(){
     const A = B.degree.left, Bb = B.degree.right;
-    const W = 560, H = 344, m = {t:32, r:26, l:52, b:46};
+    if (!A || !A.length || !Bb || !Bb.length) return;
+    const W = 560, H = 344, m = {t:44, r:26, l:52, b:46};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const maxk = Math.max(d3.max(A, d => d.k), d3.max(Bb, d => d.k));
-    const minp = Math.min(d3.min(A, d => d.p), d3.min(Bb, d => d.p));
+    const maxk = Math.max(2, d3.max(A, d => d.k), d3.max(Bb, d => d.k));
+    const minp = Math.min(0.9, d3.min(A, d => d.p), d3.min(Bb, d => d.p));
     const x = d3.scaleLog().domain([1, maxk]).range([0, iw]);
-    const y = d3.scaleLog().domain([minp * 0.65, 1]).range([ih, 0]);
+    const y = d3.scaleLog().domain([Math.max(1e-6, minp * 0.65), 1]).range([ih, 0]);
     const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
     const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
     [1, .1, .01, .001].filter(v => v >= minp * 0.65).forEach(v => {
@@ -405,12 +409,12 @@ function hideTip(){ tip.style('opacity', 0); }
       g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 18).attr('text-anchor', 'middle').text(fmt(v));
     });
     g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 36).attr('text-anchor', 'end').text('无向度 k · 对数刻度');
-    g.append('text').attr('class', 'axis-t').attr('x', 0).attr('y', -6).text('P(deg ≥ k)');
+    g.append('text').attr('class', 'axis-t').attr('x', 0).attr('y', -8).text('P(deg ≥ k)');
     const line = d3.line().x(d => x(d.k)).y(d => y(d.p));
     g.append('path').datum(A).attr('fill', 'none').attr('stroke', '#1d4ed8').attr('stroke-width', 1.9).attr('stroke-linejoin', 'round').attr('d', line);
     g.append('path').datum(Bb).attr('fill', 'none').attr('stroke', '#c2410c').attr('stroke-width', 1.9).attr('stroke-linejoin', 'round').attr('d', line);
-    // legend（放到顶部留白区）
-    const lg = svg.append('g').attr('transform', `translate(${m.l}, 14)`);
+    // legend（放到顶部留白区，与坐标轴标题保持清晰间距）
+    const lg = svg.append('g').attr('transform', `translate(${m.l}, 12)`);
     [['左图 ' + B.meta.left, '#1d4ed8', 0], ['右图 ' + B.meta.right, '#c2410c', 1]].forEach(([nm, col, i]) => {
       lg.append('line').attr('x1', i * 170).attr('x2', i * 170 + 16).attr('y1', 0).attr('y2', 0).attr('stroke', col).attr('stroke-width', 2);
       lg.append('text').attr('class', 'tick').attr('x', i * 170 + 21).attr('y', 3.5).text(nm);
@@ -456,10 +460,11 @@ function hideTip(){ tip.style('opacity', 0); }
 
   // ---- 对齐对度数散点 ----
   (function(){
-    const pts = B.deg_scatter.map(p => ({x: Math.max(1, p.x), y: Math.max(1, p.y), a: p.a, b: p.b}));
+    const pts = (B.deg_scatter || []).map(p => ({x: Math.max(1, p.x), y: Math.max(1, p.y), a: p.a, b: p.b}));
+    if (!pts.length) return;
     const W = 560, H = 330, m = {t:14, r:22, l:52, b:44};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const mx = Math.max(d3.max(pts, d => d.x), d3.max(pts, d => d.y));
+    const mx = Math.max(2, d3.max(pts, d => d.x), d3.max(pts, d => d.y));
     const x = d3.scaleLog().domain([1, mx * 1.15]).range([0, iw]);
     const y = d3.scaleLog().domain([1, mx * 1.15]).range([ih, 0]);
     const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
@@ -477,7 +482,7 @@ function hideTip(){ tip.style('opacity', 0); }
     g.selectAll('circle').data(pts).join('circle')
       .attr('cx', d => x(d.x)).attr('cy', d => y(d.y)).attr('r', 2.6)
       .attr('fill', '#0f766e').attr('fill-opacity', 0.5).attr('stroke', '#fbf9f4').attr('stroke-width', 0.5)
-      .on('mouseenter', (ev, d) => showTip(`<b>${d.a}</b> ↔ <b>${d.b}</b><small>左图度 ${fmt(d.x)} · 右图度 ${fmt(d.y)}</small>`, ev))
+      .on('mouseenter', (ev, d) => showTip(`<b>${esc(d.a)}</b> ↔ <b>${esc(d.b)}</b><small>左图度 ${fmt(d.x)} · 右图度 ${fmt(d.y)}</small>`, ev))
       .on('mousemove', ev => moveTip(ev))
       .on('mouseleave', hideTip);
     el('chart-dscatter').appendChild(svg.node());
@@ -485,7 +490,7 @@ function hideTip(){ tip.style('opacity', 0); }
 
   // ---- 样例对齐对 ----
   el('ex-list').innerHTML = B.examples.map(r =>
-    `<li><span class="a" title="${r.a}">${r.a}</span><span class="m">↔</span><span class="b" title="${r.b}">${r.b}</span><span class="j">${B.name_sim.available ? 'J ' + r.j.toFixed(2) : '—'}</span></li>`).join('');
+    `<li><span class="a" title="${esc(r.a)}">${esc(r.a)}</span><span class="m">↔</span><span class="b" title="${esc(r.b)}">${esc(r.b)}</span><span class="j">${B.name_sim.available ? 'J ' + r.j.toFixed(2) : '—'}</span></li>`).join('');
 })();
 
 /* ================= 03 dual graph ================= */
@@ -575,7 +580,7 @@ function hideTip(){ tip.style('opacity', 0); }
     .attr('text-anchor', 'middle')
     .attr('class', d => d.lbl && d.d >= 6 ? 'seed' : '')
     .attr('dy', d => rad(d) + 12)
-    .text(d => (d.r >= 13 || d.n.length <= 11) ? d.n : d.n.slice(0, 10) + '…');
+    .text(labText);
 
   const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
 
@@ -627,8 +632,8 @@ function hideTip(){ tip.style('opacity', 0); }
 
   function nodeTip(d){
     const partner = d.al !== undefined ? nodes[d.al] : null;
-    return `<b>${d.n}</b><small>${d.s === 'A' ? '左图' : '右图'} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` +
-      (partner ? `<small>对齐伙伴：${partner.n}</small>` : `<small>该节点未落在当前子图的对齐集合内</small>`);
+    return `<b>${esc(d.n)}</b><small>${d.s === 'A' ? '左图' : '右图'} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` +
+      (partner ? `<small>对齐伙伴：${esc(partner.n)}</small>` : `<small>该节点未落在当前子图的对齐集合内</small>`);
   }
 
   nodeSel
@@ -645,8 +650,6 @@ function hideTip(){ tip.style('opacity', 0); }
     renderDetail(selected);
   }
 
-  function hrefify(d){ return d; }
-
   function renderDetail(d){
     const box = el('g-detail');
     if (!d){
@@ -658,7 +661,7 @@ function hideTip(){ tip.style('opacity', 0); }
           当前视图：左图 <b>${nodes.filter(n => n.s === 'A').length}</b> 个实体、右图 <b>${nodes.filter(n => n.s === 'B').length}</b> 个实体、<b>${aligns.length}</b> 条对齐链接。
         </div>
         <div class="d-cap">度数最高的实体（两侧）</div>
-        <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${t.n}</span><span>${fmt(t.g)}</span></li>`).join('')}</ul>`;
+        <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${esc(t.n)}</span><span>${fmt(t.g)}</span></li>`).join('')}</ul>`;
       box.querySelectorAll('.d-top li').forEach(li => li.onclick = () => { const t = nodes[+li.dataset.i]; select(t); focusNode(t, true); });
       return;
     }
@@ -666,19 +669,19 @@ function hideTip(){ tip.style('opacity', 0); }
       .map(l => l.source.i === d.i ? {dir: '→', rel: l.r, o: l.target} : {dir: '←', rel: l.r, o: l.source});
     const partner = d.al !== undefined ? nodes[d.al] : null;
     const sideName = d.s === 'A' ? B.meta.left : B.meta.right;
-    const attrs = (d.attrs || []).map(([k, v]) => `<div><span class="pk" title="${k}">${k}</span><span class="pv">${v}</span></div>`).join('');
+    const attrs = (d.attrs || []).map(([k, v]) => `<div><span class="pk" title="${esc(k)}">${esc(k)}</span><span class="pv">${esc(v)}</span></div>`).join('');
     box.innerHTML = `
-      <div class="d-side"><i style="background:${d.s === 'A' ? CA : CB}"></i>${d.s === 'A' ? '左图' : '右图'} · ${sideName}</div>
-      <div class="d-name">${d.n}</div>
-      ${d.alt ? `<div class="d-alt">转写名：${d.alt}</div>` : ''}
+      <div class="d-side"><i style="background:${d.s === 'A' ? CA : CB}"></i>${d.s === 'A' ? '左图' : '右图'} · ${esc(sideName)}</div>
+      <div class="d-name">${esc(d.n)}</div>
+      ${d.alt ? `<div class="d-alt">转写名：${esc(d.alt)}</div>` : ''}
       <div class="d-meta">全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</div>
-      ${partner ? `<div class="d-pair" data-i="${partner.i}"><div class="k">对齐伙伴 · Aligned</div><div class="v">${partner.n}（${partner.s === 'A' ? '左图' : '右图'}）</div></div>`
+      ${partner ? `<div class="d-pair" data-i="${partner.i}"><div class="k">对齐伙伴 · Aligned</div><div class="v">${esc(partner.n)}（${partner.s === 'A' ? '左图' : '右图'}）</div></div>`
                 : `<div class="d-pair" style="cursor:default;border-color:#e2ddd2;background:#faf8f2"><div class="k" style="color:var(--faint)">对齐伙伴</div><div class="v" style="color:var(--muted);font-weight:500">不在当前子图的已标注对齐对中</div></div>`}
-      ${d.desc ? `<div class="d-desc">${d.desc}</div>` : ''}
+      ${d.desc ? `<div class="d-desc">${esc(d.desc)}</div>` : ''}
       <div class="d-cap">属性（${(d.attrs || []).length}）</div>
       <div class="d-attrs">${attrs || '<span style="color:var(--faint);font-size:12px">无属性三元组</span>'}</div>
       <div class="d-cap">关系邻居（${nb.length}）</div>
-      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${x.rel}</span><span class="who">${x.o.n}</span></li>`).join('')}</ul>`;
+      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>`;
     const p = box.querySelector('.d-pair[data-i]');
     if (p) p.onclick = () => { const t = nodes[+p.dataset.i]; select(t); focusNode(t, true); };
     box.querySelectorAll('.d-list li').forEach(li => li.onclick = () => {
