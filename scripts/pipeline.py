@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """通用流水线：分析 + TransE 嵌入 + 子图 + t-SNE，产出 out/<DS>/{base,scatter,transe_metrics}.json"""
+from array import array
 import html, json, os, sys, time, collections, math, random
 import numpy as np
 import networkx as nx
 from sklearn.manifold import TSNE
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from datasets import DATASETS
+from kg_engine import (
+    build_csr,
+    compute_cardinality,
+    compute_ccdf,
+    compute_lp_diagnostics_vec,
+    connected_components_sizes,
+    count_duplicates,
+    dedup_undirected_edges,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
@@ -20,13 +30,73 @@ os.makedirs(OUTD, exist_ok=True)
 random.seed(42)
 rng = np.random.default_rng(42)
 
-# ---------- 读取 ----------
-def load(split):
-    with open(os.path.join(DS, f"{split}.txt"), encoding="utf-8") as f:
-        return [tuple(l.rstrip("\n").split("\t")) for l in f if l.strip()]
+# ---------- 流式读取为紧凑 int32 数组（零百万级字符串元组开销） ----------
+e2i_raw, i2e_raw = {}, []
+r2i_raw, i2r_raw = {}, []
 
-train, valid, test = load("train"), load("valid"), load("test")
-all_triples = train + valid + test
+def load_split(split):
+    hs, rs, ts = array("i"), array("i"), array("i")
+    e_get = e2i_raw.get
+    r_get = r2i_raw.get
+    with open(os.path.join(DS, f"{split}.txt"), encoding="utf-8") as f:
+        for line in f:
+            s = line.rstrip("\r\n")
+            if not s:
+                continue
+            parts = s.split("\t")
+            if len(parts) < 3:
+                continue
+            h, r, t = parts[0], parts[1], parts[2]
+            hi = e_get(h)
+            if hi is None:
+                hi = len(i2e_raw)
+                e2i_raw[h] = hi
+                i2e_raw.append(h)
+            ri = r_get(r)
+            if ri is None:
+                ri = len(i2r_raw)
+                r2i_raw[r] = ri
+                i2r_raw.append(r)
+            ti = e_get(t)
+            if ti is None:
+                ti = len(i2e_raw)
+                e2i_raw[t] = ti
+                i2e_raw.append(t)
+            hs.append(hi)
+            rs.append(ri)
+            ts.append(ti)
+    n = len(hs)
+    if n == 0:
+        return np.empty((0, 3), dtype=np.int32)
+    arr = np.empty((n, 3), dtype=np.int32)
+    arr[:, 0] = np.frombuffer(hs, dtype=np.int32)
+    arr[:, 1] = np.frombuffer(rs, dtype=np.int32)
+    arr[:, 2] = np.frombuffer(ts, dtype=np.int32)
+    return arr
+
+TR, VA, TE = load_split("train"), load_split("valid"), load_split("test")
+NE, NR = len(i2e_raw), len(i2r_raw)
+# 按字典序重排实体/关系 ID，保持确定性与既有产物兼容
+e_ord = sorted(range(NE), key=i2e_raw.__getitem__)
+r_ord = sorted(range(NR), key=i2r_raw.__getitem__)
+ents = [i2e_raw[i] for i in e_ord]
+rels = [i2r_raw[i] for i in r_ord]
+e_map = np.empty(NE, dtype=np.int32)
+e_map[e_ord] = np.arange(NE, dtype=np.int32)
+r_map = np.empty(NR, dtype=np.int32)
+r_map[r_ord] = np.arange(NR, dtype=np.int32)
+for arr in (TR, VA, TE):
+    if len(arr):
+        arr[:, 0] = e_map[arr[:, 0]]
+        arr[:, 1] = r_map[arr[:, 1]]
+        arr[:, 2] = e_map[arr[:, 2]]
+eidx = {e: i for i, e in enumerate(ents)}
+ridx = {r: i for i, r in enumerate(rels)}
+del e2i_raw, i2e_raw, r2i_raw, i2r_raw, e_ord, r_ord, e_map, r_map
+
+non_empty = [a for a in (TR, VA, TE) if len(a)]
+ALL = np.vstack(non_empty) if non_empty else np.empty((0, 3), dtype=np.int32)
+
 names_path = os.path.join(DS, "names.json")
 if os.path.exists(names_path):
     names = json.load(open(names_path, encoding="utf-8"))
@@ -55,230 +125,83 @@ def rshort(rel):
 def gloss(rel):
     return CFG["gloss"].get(rel, rshort(rel))
 
-# ---------- 度数 / 连通分量 ----------
-deg = collections.Counter()
-for h, r, t in all_triples:
-    deg[h] += 1; deg[t] += 1
-for e in {e for h, r, t in all_triples for e in (h, t)}:
-    deg.setdefault(e, 0)
+# ---------- 度数 / 连通分量 / CCDF ----------
+print(KEY, f"entities={NE} relations={NR} train={len(TR)} valid={len(VA)} test={len(TE)}")
+deg_arr = (
+    (np.bincount(ALL[:, 0], minlength=NE) + np.bincount(ALL[:, 2], minlength=NE)).astype(np.int32)
+    if len(ALL) else np.zeros(NE, dtype=np.int32)
+)
+comp_sizes = connected_components_sizes(ALL, NE)
+ccdf_arr = compute_ccdf(deg_arr)
+maxd = int(deg_arr.max()) if NE else 0
+max_deg_i = int(np.argmax(deg_arr)) if NE else 0
+median_deg = int(np.sort(deg_arr)[NE // 2]) if NE else 0
 
-ents = sorted(deg.keys())
-rels = sorted({r for h, r, t in all_triples})
-NE, NR = len(ents), len(rels)
-print(KEY, f"entities={NE} relations={NR} train={len(train)} valid={len(valid)} test={len(test)}")
+# ---------- 关系频次 / 关系基数 ----------
+rel_freq = np.bincount(TR[:, 1], minlength=NR) if len(TR) else np.zeros(NR, dtype=np.int64)
+rel_freq_all = np.bincount(ALL[:, 1], minlength=NR) if len(ALL) else np.zeros(NR, dtype=np.int64)
+top_r_idx = np.argsort(-rel_freq_all, kind="stable")[:16]
+top_rels_data = [
+    {"rel": rels[ri], "short": rshort(rels[ri]), "gloss": gloss(rels[ri]),
+     "train": int(rel_freq[ri]), "all": int(rel_freq_all[ri])}
+    for ri in top_r_idx.tolist()
+]
+card_stats = compute_cardinality(TR, NE, NR)
 
-G = nx.Graph(); G.add_nodes_from(ents)
-for h, r, t in all_triples:
-    if h != t:
-        G.add_edge(h, t)
-comps = sorted(nx.connected_components(G), key=len, reverse=True)
-comp_sizes = [len(c) for c in comps]
+# ---------- 质量检查（向量化） ----------
+dup_cross = count_duplicates(ALL)
+sl_mask = (ALL[:, 0] == ALL[:, 2]) if len(ALL) else np.zeros(0, dtype=bool)
+self_loops = int(sl_mask.sum())
+self_loop_by_rel = collections.Counter()
+if self_loops:
+    sl_r, sl_c = np.unique(ALL[sl_mask, 1], return_counts=True)
+    for ri, ci in zip(sl_r.tolist(), sl_c.tolist()):
+        self_loop_by_rel[rels[ri]] = int(ci)
 
-# 度分布 CCDF
-dc = collections.Counter(deg.values())
-maxd = max(deg.values()); tot = NE
-surv = 0; arr = []
-for k in range(maxd, 0, -1):
-    surv += dc.get(k, 0)
-    if k <= 40 or k % 10 == 0 or k == maxd:
-        arr.append({"k": k, "p": round(surv / tot, 6)})
-arr.reverse()
+tr_seen_e = np.zeros(NE, dtype=bool)
+if len(TR):
+    tr_seen_e[TR[:, 0]] = True
+    tr_seen_e[TR[:, 2]] = True
+te_seen_e = np.zeros(NE, dtype=bool)
+if len(TE):
+    te_seen_e[TE[:, 0]] = True
+    te_seen_e[TE[:, 2]] = True
+test_unseen_e = int((te_seen_e & (~tr_seen_e)).sum())
+test_unseen_triples = int(((~tr_seen_e[TE[:, 0]]) | (~tr_seen_e[TE[:, 2]])).sum()) if len(TE) else 0
 
-# ---------- 关系频次 ----------
-rel_freq = collections.Counter(r for h, r, t in train)
-rel_freq_all = collections.Counter(r for h, r, t in all_triples)
-top_rels = sorted(rel_freq_all.items(), key=lambda x: -x[1])[:16]
-top_rels_data = [{"rel": r, "short": rshort(r), "gloss": gloss(r),
-                  "train": rel_freq[r], "all": rel_freq_all[r]} for r, _ in top_rels]
-
-# ---------- 关系基数 ----------
-counts = collections.Counter()
-for r in rels:
-    tr = [(h, t) for h, rr, t in train if rr == r]
-    n = len(tr)
-    if n == 0:
-        continue
-    nh = len({h for h, _ in tr}); nt = len({t for _, t in tr})
-    c = ("1-1" if n / nh < 1.5 else "1-N") if n / nt < 1.5 else ("N-1" if n / nh < 1.5 else "N-N")
-    counts[c] += 1
-card_stats = [{"type": k, "rels": counts.get(k, 0)} for k in ["1-1", "1-N", "N-1", "N-N"]]
-
-# ---------- 质量检查 ----------
-seen = set(); dup_cross = 0
-for s in (train, valid, test):
-    for x in s:
-        if x in seen: dup_cross += 1
-        seen.add(x)
-self_loops = sum(1 for h, r, t in all_triples if h == t)
-self_loop_by_rel = collections.Counter(r for h, r, t in all_triples if h == t)
-train_e = {e for h, r, t in train for e in (h, t)}
-test_e = {e for h, r, t in test for e in (h, t)}
-test_unseen_e = len(test_e - train_e)
-test_unseen_triples = sum(1 for h, r, t in test if h not in train_e or t not in train_e)
-test_rel_set = {r for h, r, t in test}
-test_rel_n = len(test_rel_set)
-rel_test_unseen = len(test_rel_set - {r for h, r, t in train})
-deg1 = sum(1 for e in ents if deg[e] == 1)
+tr_seen_r = np.zeros(NR, dtype=bool)
+if len(TR):
+    tr_seen_r[TR[:, 1]] = True
+te_seen_r = np.zeros(NR, dtype=bool)
+if len(TE):
+    te_seen_r[TE[:, 1]] = True
+test_rel_n = int(te_seen_r.sum())
+rel_test_unseen = int((te_seen_r & (~tr_seen_r)).sum())
+deg1 = int((deg_arr == 1).sum())
 
 # ---------- 泄漏量化 / 关系语义模式 / 出入度不对称 ----------
-def compute_lp_diagnostics(train_t, test_t, all_t, ents_list, rel_gloss_fn, ent_name_fn):
-    # 1) 测试集实体对泄漏
-    if test_t:
-        tr_pairs = {(h, t) for h, r, t in train_t}
-        rev_hit = sum(1 for h, r, t in test_t if (t, h) in tr_pairs)
-        same_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs)
-        either_hit = sum(1 for h, r, t in test_t if (h, t) in tr_pairs or (t, h) in tr_pairs)
-        nt = len(test_t)
-        leakage = {
-            "available": True, "test_n": nt,
-            "rev_hit": rev_hit, "rev_pct": round(100 * rev_hit / nt, 1),
-            "same_hit": same_hit, "same_pct": round(100 * same_hit / nt, 1),
-            "either_hit": either_hit, "either_pct": round(100 * either_hit / nt, 1),
-        }
-    else:
-        leakage = {"available": False, "test_n": 0, "rev_hit": 0, "rev_pct": 0.0, "same_hit": 0, "same_pct": 0.0, "either_hit": 0, "either_pct": 0.0}
+diagnostics = compute_lp_diagnostics_vec(TR, TE, ALL, NE, NR, ents, rels, gloss, ename)
 
-    # 2) 关系语义模式（基于训练集非自环边）
-    rel_pairs = collections.defaultdict(set)
-    rel_tri_n = collections.Counter()
-    dir_rels = collections.defaultdict(list)
-    for h, r, t in train_t:
-        rel_tri_n[r] += 1
-        if h != t:
-            if (h, t) not in rel_pairs[r]:
-                rel_pairs[r].add((h, t))
-                dir_rels[(h, t)].append(r)
-
-    sym_rates = {}
-    for r, ps in rel_pairs.items():
-        if ps:
-            sym_rates[r] = sum(1 for h, t in ps if (t, h) in ps) / len(ps)
-
-    inv_co = collections.Counter()
-    for (h, t), rs1 in dir_rels.items():
-        rs2 = dir_rels.get((t, h))
-        if not rs2:
-            continue
-        for r1 in rs1:
-            for r2 in rs2:
-                if r1 < r2:
-                    inv_co[(r1, r2)] += 1
-
-    in_inv = set()
-    inv_pairs_list = []
-    for (r1, r2), co in inv_co.items():
-        if sym_rates.get(r1, 0.0) >= 0.5 or sym_rates.get(r2, 0.0) >= 0.5:
-            continue
-        denom = min(len(rel_pairs[r1]), len(rel_pairs[r2]))
-        if denom >= 3 and co / denom >= 0.5:
-            in_inv.add(r1); in_inv.add(r2)
-            inv_pairs_list.append((co, round(100 * co / denom, 0), r1, r2))
-    inv_pairs_list.sort(key=lambda x: (-x[0], -x[1]))
-
-    pat_rels = collections.Counter()
-    pat_tris = collections.Counter()
-    sym_examples = []
-    for r, ps in rel_pairs.items():
-        sr = sym_rates.get(r, 0.0)
-        if sr >= 0.5:
-            k = "sym"
-            sym_examples.append((len(ps), round(100 * sr, 0), r))
-        elif r in in_inv:
-            k = "inv"
-        elif sr < 0.05:
-            k = "anti"
-        else:
-            k = "mixed"
-        pat_rels[k] += 1
-        pat_tris[k] += rel_tri_n[r]
-    sym_examples.sort(key=lambda x: (-x[0], -x[1]))
-    tot_tr = sum(pat_tris.values()) or 1
-    pat_meta = [
-        ("anti", "反对称 / 单向", "#1d4ed8"),
-        ("inv", "成对逆关系", "#d97706"),
-        ("sym", "对称关系", "#0f766e"),
-        ("mixed", "混合 / 弱对称", "#7c3aed"),
-    ]
-    patterns = {
-        "counts": [
-            {"key": k, "label": lb, "color": col, "rels": pat_rels[k],
-             "triples": pat_tris[k], "pct": round(100 * pat_tris[k] / tot_tr, 1)}
-            for k, lb, col in pat_meta
-        ],
-        "sym_examples": [f"{rel_gloss_fn(r)} ({int(pct)}%)" for _, pct, r in sym_examples[:4]],
-        "inv_examples": [f"{rel_gloss_fn(r1)} ↔ {rel_gloss_fn(r2)} ({int(pct)}%)" for _, pct, r1, r2 in inv_pairs_list[:4]],
-        "inv_pair_count": len(inv_pairs_list),
-    }
-    tips = []
-    if leakage["available"] and leakage["rev_pct"] >= 20:
-        tips.append(f"测试集逆向泄漏高达 {leakage['rev_pct']}%，评测时容易因记住逆边虚高。")
-    elif leakage["available"] and leakage["same_pct"] >= 20:
-        tips.append(f"测试集同向多关系重对占 {leakage['same_pct']}%，关联关系预测信号强。")
-    if pat_tris["sym"] / tot_tr >= 0.08:
-        tips.append("对称关系三元组占比较高，TransE 难以表达（宜选 RotatE / ComplEx）。")
-    if not tips:
-        tips.append("以反对称关系为主且无明显逆向泄漏，适合作为标准链路预测基准。")
-    patterns["tip"] = " ".join(tips)
-
-    # 3) 出度 / 入度不对称
-    out_d = collections.Counter()
-    in_d = collections.Counter()
-    r_heads = collections.defaultdict(set)
-    r_tails = collections.defaultdict(set)
-    r_cnt = collections.Counter()
-    for h, r, t in all_t:
-        out_d[h] += 1; in_d[t] += 1
-        r_heads[r].add(h); r_tails[r].add(t); r_cnt[r] += 1
-    ne = len(ents_list) or 1
-    only_out = sum(1 for e in ents_list if out_d[e] > 0 and in_d[e] == 0)
-    only_in = sum(1 for e in ents_list if in_d[e] > 0 and out_d[e] == 0)
-    both_io = ne - only_out - only_in
-    max_out_e = max(ents_list, key=lambda e: out_d[e]) if ents_list else ""
-    max_in_e = max(ents_list, key=lambda e: in_d[e]) if ents_list else ""
-    asym_cands = []
-    min_r_n = max(10, len(all_t) // 2000)
-    for r, n in r_cnt.items():
-        if n < min_r_n and len(r_cnt) > 8:
-            continue
-        nh, nt_ = len(r_heads[r]), len(r_tails[r])
-        ratio = max(nh / max(1, nt_), nt_ / max(1, nh))
-        asym_cands.append((ratio, n, r, nh, nt_))
-    asym_cands.sort(key=lambda x: (-x[0], -x[1]))
-    direction = {
-        "only_out": only_out, "only_out_pct": round(100 * only_out / ne, 1),
-        "both": both_io, "both_pct": round(100 * both_io / ne, 1),
-        "only_in": only_in, "only_in_pct": round(100 * only_in / ne, 1),
-        "max_out": {"name": ent_name_fn(max_out_e), "deg": out_d[max_out_e]},
-        "max_in": {"name": ent_name_fn(max_in_e), "deg": in_d[max_in_e]},
-        "asymmetric_rels": [
-            {"gloss": rel_gloss_fn(r), "rel": r, "nh": nh, "nt": nt_, "ratio": round(ratio, 1)}
-            for ratio, _, r, nh, nt_ in asym_cands[:6]
-        ],
-    }
-    return {"leakage": leakage, "patterns": patterns, "direction": direction}
-
-diagnostics = compute_lp_diagnostics(train, test, all_triples, ents, gloss, ename)
-
-top_ents = sorted(ents, key=lambda e: -deg[e])[:14]
-top_ents_data = [{"name": ename(e), "mid": e, "deg": deg[e]} for e in top_ents]
+top_e_idx = np.argsort(-deg_arr, kind="stable")[:14]
+top_ents_data = [{"name": ename(ents[i]), "mid": ents[i], "deg": int(deg_arr[i])} for i in top_e_idx.tolist()]
 
 splits = [
-    {"name": "Train", "n": len(train), "c": "var(--s1)"},
-    {"name": "Valid", "n": len(valid), "c": "var(--s2)"},
-    {"name": "Test", "n": len(test), "c": "var(--s3)"},
+    {"name": "Train", "n": len(TR), "c": "var(--s1)"},
+    {"name": "Valid", "n": len(VA), "c": "var(--s2)"},
+    {"name": "Test", "n": len(TE), "c": "var(--s3)"},
 ]
 
 # 自环示例（最多 3 个不同关系）
 sl_examples = [html.escape(gloss(r)) for r, _ in self_loop_by_rel.most_common(3)]
 sl_note = ("，如 " + "、".join(sl_examples)) if sl_examples else ""
 
-tri_total = len(all_triples)
+tri_total = len(ALL)
 
 def check_items():
     dup_note = "；三个划分内与划分间均无重复三元组" if dup_cross == 0 else ""
     items = [
         {"cls": "", "html": f"<b>{NE:,}</b> 个实体、<b>{NR:,}</b> 个关系、<b>{tri_total:,}</b> 条三元组{dup_note}"},
-        {"cls": "", "html": f"连通分量 <b>{len(comps)}</b> 个，最大分量 <b>{comp_sizes[0]:,}</b> 个实体（占 <b>{round(100*comp_sizes[0]/NE,1)}%</b>）" + (f"<small>其余分量合计 {NE-comp_sizes[0]:,} 个节点</small>" if comp_sizes[0] < NE else "")},
+        {"cls": "", "html": f"连通分量 <b>{len(comp_sizes)}</b> 个，最大分量 <b>{comp_sizes[0]:,}</b> 个实体（占 <b>{round(100*comp_sizes[0]/NE,1)}%</b>）" + (f"<small>其余分量合计 {NE-comp_sizes[0]:,} 个节点</small>" if comp_sizes[0] < NE else "")},
     ]
     if dup_cross:
         items.append({"cls": "warn", "html": f"重复三元组 <b>{dup_cross:,}</b> 条<small>同一三元组出现在多个划分或同一划分内多次</small>"})
@@ -301,46 +224,64 @@ def check_items():
         items.append({"cls": "warn" if warn_lk else "", "html": f"test 实体对泄漏：逆向 (t, h) 在 train 出现占 <b>{lk['rev_pct']}%</b>，同向 (h, t) 占 <b>{lk['same_pct']}%</b><small>合计 {lk['either_pct']}%（{lk['either_hit']:,}/{lk['test_n']:,}）的测试三元组两端已在 train 直接相连</small>"})
     return items
 
-# ---------- 通用子图抽取 ----------
-out_edges = collections.defaultdict(list)
-in_edges = collections.defaultdict(list)
-for h, r, t in train:
-    out_edges[h].append((r, t)); in_edges[t].append((r, h))
+# ---------- 通用子图抽取（基于 CSR，O(|S|·deg) 而非全图扫描） ----------
+out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
 
-HUB_CAP = max(80, int(np.percentile(list(deg.values()), 99.5)))
+HUB_CAP = max(80, int(np.percentile(deg_arr, 99.5)))
 seed = CFG["seed"]
-assert seed in deg, f"seed {seed} not found"
+assert seed in eidx, f"seed {seed} not found"
+seed_i = eidx[seed]
 
-def nbrs(e):
-    return [(r, t, 1) for r, t in out_edges[e]] + [(r, h, -1) for r, h in in_edges[e]]
+def nbrs_i(u):
+    s1, e1 = int(out_ptr[u]), int(out_ptr[u + 1])
+    s2, e2 = int(in_ptr[u]), int(in_ptr[u + 1])
+    out = [(int(out_rel[k]), int(out_dst[k]), 1) for k in range(s1, e1)]
+    out.extend((int(in_rel[k]), int(in_dst[k]), -1) for k in range(s2, e2))
+    return out
 
-def build_sub(seed, max_nodes=62):
-    S = {seed}
+def induced_train_edges(S_ids):
+    edges = []
+    for u in sorted(S_ids):
+        s1, e1 = int(out_ptr[u]), int(out_ptr[u + 1])
+        hu = ents[u]
+        for k in range(s1, e1):
+            v = int(out_dst[k])
+            if v in S_ids and u != v:
+                edges.append((hu, rels[int(out_rel[k])], ents[v]))
+    return edges
+
+def build_sub(seed_idx, max_nodes=62):
+    S = {seed_idx}
     byrel = collections.defaultdict(list)
-    for r, o, d in nbrs(seed):
-        if o != seed and deg[o] <= HUB_CAP:
+    for r, o, d in nbrs_i(seed_idx):
+        if o != seed_idx and int(deg_arr[o]) <= HUB_CAP:
             byrel[r].append(o)
     l1 = []
     for r, lst in byrel.items():
-        lst = sorted(set(lst), key=lambda x: -deg[x])
+        lst = sorted(set(lst), key=lambda x: (-int(deg_arr[x]), x))
         l1 += lst[:4]
-    l1 = sorted(set(l1), key=lambda x: -deg[x])[:16]
-    for o in l1: S.add(o)
+    l1 = sorted(set(l1), key=lambda x: (-int(deg_arr[x]), x))[:16]
+    for o in l1:
+        S.add(o)
     # 2 跳：被多少个已选节点连到，优先高连接且非悬挂
     cand = collections.Counter()
     for o in l1:
-        for r, x, d in nbrs(o):
-            if x not in S and x != seed and deg[x] <= HUB_CAP:
+        for r, x, d in nbrs_i(o):
+            if x not in S and x != seed_idx and int(deg_arr[x]) <= HUB_CAP:
                 cand[x] += 1
-    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg[kv[0]]))[:max_nodes - len(S)]]
-    for x in l2: S.add(x)
-    hop = {seed: 0}
-    for o in l1: hop.setdefault(o, 1)
-    for x in l2: hop.setdefault(x, 2)
-    edges = [(h, r, t) for h, r, t in train if h in S and t in S and h != t]
-    return S, hop, edges
+    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg_arr[kv[0]]), kv[0]))[:max_nodes - len(S)]]
+    for x in l2:
+        S.add(x)
+    hop = {ents[seed_idx]: 0}
+    for o in l1:
+        hop.setdefault(ents[o], 1)
+    for x in l2:
+        hop.setdefault(ents[x], 2)
+    edges = induced_train_edges(S)
+    return S, {ents[u] for u in S}, hop, edges
 
-sub_set, hop, sel_edges = build_sub(seed, CFG.get("max_nodes", 62))
+sub_ids, sub_set, hop, sel_edges = build_sub(seed_i, CFG.get("max_nodes", 62))
+
 def merge_parallel_edges(triples_list, gloss_fn):
     grouped = collections.OrderedDict()
     for h, r, t in triples_list:
@@ -357,18 +298,28 @@ def merge_parallel_edges(triples_list, gloss_fn):
                 seen_t.add(x)
                 uniq.append(x)
         h0, r0, t0 = uniq[0]
-        rels = [{"r": gloss_fn(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
-        merged.append((h0, r0, t0, rels))
+        rels_out = [{"r": gloss_fn(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
+        merged.append((h0, r0, t0, rels_out))
     return merged
 
-def collect_eval_links(S, nidx_map, gloss_fn, limit=80):
+def collect_eval_links(S_ids, nidx_map, gloss_fn, limit=80):
+    in_S = np.zeros(NE, dtype=bool)
+    if S_ids:
+        in_S[list(S_ids)] = True
     out = []
     seen_e = set()
-    for sp_name, sp_data in (("test", test), ("valid", valid)):
-        for h, r, t in sp_data:
-            if h in S and t in S and h != t and (h, r, t) not in seen_e:
-                seen_e.add((h, r, t))
-                out.append({"s": nidx_map[h], "t": nidx_map[t], "r": gloss_fn(r), "full": r, "split": sp_name})
+    for sp_name, sp_arr in (("test", TE), ("valid", VA)):
+        if len(sp_arr) == 0:
+            continue
+        m = in_S[sp_arr[:, 0]] & in_S[sp_arr[:, 2]] & (sp_arr[:, 0] != sp_arr[:, 2])
+        if not m.any():
+            continue
+        for h_i, r_i, t_i in sp_arr[m].tolist():
+            key = (h_i, r_i, t_i)
+            if key not in seen_e:
+                seen_e.add(key)
+                h_s, r_s, t_s = ents[h_i], rels[r_i], ents[t_i]
+                out.append({"s": nidx_map[h_s], "t": nidx_map[t_s], "r": gloss_fn(r_s), "full": r_s, "split": sp_name})
                 if len(out) >= limit:
                     return out
     return out
@@ -392,21 +343,31 @@ if CFG.get("special") == "nolan":
     TYPES = {"导演": "#111827", "电影": "#1d4ed8", "演员": "#0f766e", "类型": "#7c3aed",
              "国家": "#be185d", "主创": "#64748b", "奖项": "#d97706"}
     seed = "/m/0184dt"
-    films = [t for r, t in out_edges[seed] if r == R_DIRECT]
+    seed_i = eidx[seed]
+    def _out_of(ui):
+        s1, e1 = int(out_ptr[ui]), int(out_ptr[ui + 1])
+        return [(rels[int(out_rel[k])], ents[int(out_dst[k])]) for k in range(s1, e1)]
+    def _in_of(ui):
+        s2, e2 = int(in_ptr[ui]), int(in_ptr[ui + 1])
+        return [(rels[int(in_rel[k])], ents[int(in_dst[k])]) for k in range(s2, e2)]
+    films = [t for r, t in _out_of(seed_i) if r == R_DIRECT]
     e_type = {seed: "导演"}; sel = []
     for f in films:
         e_type[f] = "电影"; sel.append((seed, R_DIRECT, f))
-        for r, t in out_edges[f]:
+        fi = eidx[f]
+        f_out = _out_of(fi)
+        for r, t in f_out:
             if r == R_GENRE: e_type.setdefault(t, "类型"); sel.append((f, r, t))
             elif r == R_COUNTRY: e_type.setdefault(t, "国家"); sel.append((f, r, t))
             elif r in (R_MUSIC, R_WRITER): e_type.setdefault(t, "主创"); sel.append((f, r, t))
-        for a in sorted([t for r, t in out_edges[f] if r == R_AWARD and t not in e_type], key=lambda x: -deg[x])[:2]:
+        for a in sorted([t for r, t in f_out if r == R_AWARD and t not in e_type], key=lambda x: -int(deg_arr[eidx[x]]))[:2]:
             e_type[a] = "奖项"; sel.append((f, R_AWARD, a))
-        for r, h in in_edges[f]:
+        for r, h in _in_of(fi):
             if r == R_ACTOR: e_type[h] = "演员"; sel.append((h, r, f))
     sub_set = set(e_type)
+    sub_ids = {eidx[e] for e in sub_set}
     # 同时保留子图内节点间的全部平行/逆向边，悬停与详情可完整查看
-    extra = [(h, r, t) for h, r, t in train if h in sub_set and t in sub_set and h != t]
+    extra = induced_train_edges(sub_ids)
     merged_edges = merge_parallel_edges(sel + extra, lambda r: CFG["gloss"].get(r, rshort(r)))
     SG = nx.Graph(); SG.add_nodes_from(sub_set)
     for h, r, t, _ in merged_edges: SG.add_edge(h, t)
@@ -420,11 +381,11 @@ if CFG.get("special") == "nolan":
         t = e_type[e]; d = SG.degree(e)
         r = 13.0 if t == "导演" else (10.0 if t == "电影" else round(min(11.0, 4.4 + math.sqrt(d) * 1.15), 1))
         lbl = t in ("导演", "电影", "类型", "国家", "主创")
-        nd = {"id": e, "n": ename(e), "t": t, "c": comm_of.get(e, 0), "d": d, "g": deg[e], "r": r, "lbl": lbl}
+        nd = {"id": e, "n": ename(e), "t": t, "c": comm_of.get(e, 0), "d": d, "g": int(deg_arr[eidx[e]]), "r": r, "lbl": lbl}
         if e in defs: nd["def"] = defs[e][1]
         nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": CFG["gloss"].get(r, rshort(r)), "rt": r, "full": r, "rels": rels} for h, r, t, rels in merged_edges]
-    eval_links = collect_eval_links(sub_set, nidx, lambda r: CFG["gloss"].get(r, rshort(r)))
+    links = [{"s": nidx[h], "t": nidx[t], "r": CFG["gloss"].get(r, rshort(r)), "rt": r, "full": r, "rels": rs} for h, r, t, rs in merged_edges]
+    eval_links = collect_eval_links(sub_ids, nidx, lambda r: CFG["gloss"].get(r, rshort(r)))
     raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": k, "color": v} for k, v in TYPES.items()]
     comm_sizes = [len(c) for c in comms]
@@ -445,12 +406,12 @@ else:
         r = 13.0 if t == 0 else min(11.0, 4.2 + math.sqrt(d) * 1.45)
         lbl = (t == 0) or (t == 1) or (d >= 4)
         nd = {"id": e, "n": ename(e), "t": TYPE_ORDER[t], "c": comm_of.get(e, 0),
-              "d": d, "g": deg[e], "r": round(r, 1), "lbl": lbl}
+              "d": d, "g": int(deg_arr[eidx[e]]), "r": round(r, 1), "lbl": lbl}
         if e in defs:
             nd["def"] = defs[e][1]
         nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": gloss(r), "rt": r, "full": r, "rels": rels} for h, r, t, rels in merged_edges]
-    eval_links = collect_eval_links(sub_set, nidx, gloss)
+    links = [{"s": nidx[h], "t": nidx[t], "r": gloss(r), "rt": r, "full": r, "rels": rs} for h, r, t, rs in merged_edges]
+    eval_links = collect_eval_links(sub_ids, nidx, gloss)
     raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
     comm_sizes = [len(c) for c in comms]
@@ -463,16 +424,19 @@ print(f"subgraph: nodes={len(nodes)} links={len(links)} comms={len(comms)} hubca
       collections.Counter(n["t"] for n in nodes))
 
 # ---------- 组装并写入 base.json ----------
+named_cnt = sum(1 for e in ents if e in names and names[e] != e) or NE
+min_rel_n = int(rel_freq[rel_freq > 0].min()) if (rel_freq > 0).any() else 0
+
 base = {
     "meta": {
         "dataset": KEY, "source": CFG["source"], "paper": CFG["paper"], "family": CFG["family"],
         "entities": NE, "relations": NR,
-        "triples": {"train": len(train), "valid": len(valid), "test": len(test)},
-        "avg_degree": round(sum(deg.values()) / NE, 2),
-        "median_degree": sorted(deg.values())[NE // 2],
+        "triples": {"train": len(TR), "valid": len(VA), "test": len(TE)},
+        "avg_degree": round(float(deg_arr.sum()) / max(1, NE), 2),
+        "median_degree": median_deg,
         "max_degree": maxd,
-        "max_degree_ent": ename(max(ents, key=lambda e: deg[e])),
-        "named": sum(1 for e in ents if e in names and names[e] != e) or NE,
+        "max_degree_ent": ename(ents[max_deg_i]) if NE else "",
+        "named": named_cnt,
         "ent_note": CFG["ent_note"], "rel_note": CFG["rel_note"],
         "rel_cap": CFG["rel_cap"], "deg_cap": CFG["deg_cap"], "ent_cap": CFG["ent_cap"],
         "scatter_desc": CFG["scatter_desc"],
@@ -482,10 +446,10 @@ base = {
     "splits": splits,
     "relations": {"top": top_rels_data, "cardinality": card_stats,
                   "max_rel": {"gloss": top_rels_data[0]["gloss"], "n": top_rels_data[0]["all"]},
-                  "min_rel_n": min(rel_freq.values()) if rel_freq else 0},
-    "degree": {"ccdf": arr},
+                  "min_rel_n": min_rel_n},
+    "degree": {"ccdf": ccdf_arr},
     "top_entities": top_ents_data,
-    "components": {"count": len(comps), "largest": comp_sizes[0],
+    "components": {"count": len(comp_sizes), "largest": comp_sizes[0],
                    "largest_pct": round(100 * comp_sizes[0] / NE, 1), "sizes": comp_sizes[:6]},
     "checks": {"items": check_items(), "dup_cross_split": dup_cross, "self_loops": self_loops,
                "deg1_entities": deg1, "test_unseen_entities": test_unseen_e,
@@ -502,21 +466,12 @@ if BASE_ONLY:
     sys.exit(0)
 
 # ---------- TransE ----------
-all_e = sorted({e for h, r, t in all_triples for e in (h, t)})
-rels_sorted = sorted({r for h, r, t in all_triples})
-eidx = {e: i for i, e in enumerate(all_e)}
-ridx = {r: i for i, r in enumerate(rels_sorted)}
-def to_idx(ts):
-    return np.array([[eidx[h], ridx[r], eidx[t]] for h, r, t in ts], dtype=np.int64)
-TR, VA, TE = to_idx(train), to_idx(valid), to_idx(test)
-NE2, NR2 = len(all_e), len(rels_sorted)
-
 D = CFG.get("dim", 100)
 MARGIN = 1.0; LR = 0.05; BATCH = 4096
 EPOCHS = CFG.get("epochs", 100)
 scale = 6 / np.sqrt(D)
-E = rng.uniform(-scale, scale, (NE2, D)).astype(np.float32)
-R = rng.uniform(-scale, scale, (NR2, D)).astype(np.float32)
+E = rng.uniform(-scale, scale, (NE, D)).astype(np.float32)
+R = rng.uniform(-scale, scale, (NR, D)).astype(np.float32)
 E2 = np.zeros_like(E); R2 = np.zeros_like(R)
 eps = 1e-8
 t0 = time.time()
@@ -526,7 +481,7 @@ for ep in range(EPOCHS):
         idx = perm[b:b + BATCH]
         h = TR[idx, 0]; r = TR[idx, 1]; t = TR[idx, 2]
         flip = rng.random(len(idx)) < 0.5
-        neg = rng.integers(0, NE2, len(idx))
+        neg = rng.integers(0, NE, len(idx), dtype=np.int32)
         hh0 = np.where(flip, neg, h); tt0 = np.where(flip, t, neg)
         pos = E[h] + R[r] - E[t]
         negd = E[hh0] + R[r] - E[tt0]
@@ -555,30 +510,54 @@ for ep in range(EPOCHS):
         print(f"epoch {ep+1}/{EPOCHS}  {time.time()-t0:.1f}s")
 print("train done", round(time.time() - t0, 1), "s")
 
-# 过滤评测
-true_tails = collections.defaultdict(set); true_heads = collections.defaultdict(set)
-for h, r, t in all_triples:
-    true_tails[(h, r)].add(t); true_heads[(r, t)].add(h)
-
-def evaluate(triples, n_eval=1000, seed=0):
+# ---------- 批量矩阵过滤评测（仅按需索引评测集涉及的过滤表，省去百万级字典开销） ----------
+def evaluate(triples, n_eval=1000, seed=0, batch_size=128):
     rs = np.random.default_rng(seed)
     pick = rs.choice(len(triples), min(n_eval, len(triples)), replace=False)
+    eval_tr = triples[pick]
+    # 仅针对评测查询构建 (h,r)->tails 与 (r,t)->heads 过滤表
+    hr_q = np.unique(eval_tr[:, 0].astype(np.int64) * NR + eval_tr[:, 1].astype(np.int64))
+    rt_q = np.unique(eval_tr[:, 1].astype(np.int64) * NE + eval_tr[:, 2].astype(np.int64))
+    all_hr = ALL[:, 0].astype(np.int64) * NR + ALL[:, 1].astype(np.int64)
+    all_rt = ALL[:, 1].astype(np.int64) * NE + ALL[:, 2].astype(np.int64)
+    pos_hr = np.searchsorted(hr_q, all_hr)
+    m_hr = (pos_hr < len(hr_q)) & (hr_q[np.minimum(pos_hr, len(hr_q) - 1)] == all_hr)
+    true_tails = collections.defaultdict(list)
+    for h_i, r_i, t_i in ALL[m_hr].tolist():
+        true_tails[(h_i, r_i)].append(t_i)
+    pos_rt = np.searchsorted(rt_q, all_rt)
+    m_rt = (pos_rt < len(rt_q)) & (rt_q[np.minimum(pos_rt, len(rt_q) - 1)] == all_rt)
+    true_heads = collections.defaultdict(list)
+    for h_i, r_i, t_i in ALL[m_rt].tolist():
+        true_heads[(r_i, t_i)].append(h_i)
+
     E2n = (E * E).sum(1)
     ranks_t, ranks_h = [], []
-    for i in pick:
-        h, r, t = map(int, triples[i])
-        q = E[h] + R[r]
-        sc = E2n + (q * q).sum() - 2 * (E @ q)
-        target = sc[t]
-        filt = [eidx[x] for x in true_tails[(all_e[h], rels_sorted[r])] if x != all_e[t]]
-        sc2 = sc.copy(); sc2[filt] = np.inf
-        ranks_t.append(int((sc2 < target).sum()) + 1)
-        q = E[t] - R[r]
-        sc = E2n + (q * q).sum() - 2 * (E @ q)
-        target = sc[h]
-        filt = [eidx[x] for x in true_heads[(rels_sorted[r], all_e[t])] if x != all_e[h]]
-        sc2 = sc.copy(); sc2[filt] = np.inf
-        ranks_h.append(int((sc2 < target).sum()) + 1)
+    for b in range(0, len(eval_tr), batch_size):
+        chunk = eval_tr[b:b + batch_size]
+        hs, rs_, ts = chunk[:, 0], chunk[:, 1], chunk[:, 2]
+        # Tail prediction: Q = E[h] + R[r]
+        Qt = E[hs] + R[rs_]
+        sc_t = (Qt * Qt).sum(1, keepdims=True) + E2n[None, :] - 2.0 * (Qt @ E.T)
+        for j in range(len(chunk)):
+            h_i, r_i, t_i = int(hs[j]), int(rs_[j]), int(ts[j])
+            row = sc_t[j]
+            target = row[t_i]
+            filt = [x for x in true_tails[(h_i, r_i)] if x != t_i]
+            if filt:
+                row[filt] = np.inf
+            ranks_t.append(int((row < target).sum()) + 1)
+        # Head prediction: Q = E[t] - R[r]
+        Qh = E[ts] - R[rs_]
+        sc_h = (Qh * Qh).sum(1, keepdims=True) + E2n[None, :] - 2.0 * (Qh @ E.T)
+        for j in range(len(chunk)):
+            h_i, r_i, t_i = int(hs[j]), int(rs_[j]), int(ts[j])
+            row = sc_h[j]
+            target = row[h_i]
+            filt = [x for x in true_heads[(r_i, t_i)] if x != h_i]
+            if filt:
+                row[filt] = np.inf
+            ranks_h.append(int((row < target).sum()) + 1)
     ranks = np.array(ranks_t + ranks_h)
     return {"MRR": float((1.0 / ranks).mean()), "Hits@1": float((ranks <= 1).mean()),
             "Hits@3": float((ranks <= 3).mean()), "Hits@10": float((ranks <= 10).mean()), "n": len(ranks)}
@@ -587,27 +566,45 @@ t1 = time.time()
 metrics = evaluate(VA, n_eval=1000)
 print("valid metrics:", {k: (round(v, 4) if isinstance(v, float) else v) for k, v in metrics.items()}, round(time.time() - t1, 1), "s")
 
-# ---------- 全图 Louvain 社区 ----------
-Gl = nx.Graph(); Gl.add_nodes_from(range(NE2))
-for h, r, t in TR:
-    if h != t:
-        Gl.add_edge(int(h), int(t))
-comms_all = sorted(nx.community.louvain_communities(Gl, seed=42, resolution=1.0), key=len, reverse=True)
+# ---------- 全图 Louvain 社区（超百万唯一无向边自动抽核心子图防卡顿） ----------
+deg_tr = (
+    (np.bincount(TR[:, 0], minlength=NE) + np.bincount(TR[:, 2], minlength=NE)).astype(np.int32)
+    if len(TR) else np.zeros(NE, dtype=np.int32)
+)
+u_all, v_all = dedup_undirected_edges(TR, NE)
+c_of = np.full(NE, -1, dtype=np.int32)
+if len(u_all) <= 1_200_000:
+    Gl = nx.Graph()
+    Gl.add_nodes_from(range(NE))
+    Gl.add_edges_from(zip(u_all.tolist(), v_all.tolist()))
+    comms_all = sorted(nx.community.louvain_communities(Gl, seed=42, resolution=1.0), key=len, reverse=True)
+    for ci, c in enumerate(comms_all):
+        for x in c:
+            c_of[x] = ci
+else:
+    core_k = min(NE, 60_000)
+    core_nodes = np.argsort(-deg_tr)[:core_k]
+    core_mask = np.zeros(NE, dtype=bool)
+    core_mask[core_nodes] = True
+    cu, cv = dedup_undirected_edges(TR, NE, keep_mask=core_mask)
+    Gl = nx.Graph()
+    Gl.add_nodes_from(core_nodes.tolist())
+    Gl.add_edges_from(zip(cu.tolist(), cv.tolist()))
+    comms_all = sorted(nx.community.louvain_communities(Gl, seed=42, resolution=1.0), key=len, reverse=True)
+    for ci, c in enumerate(comms_all):
+        for x in c:
+            c_of[x] = ci
+    del cu, cv
+del u_all, v_all
 print("louvain:", len(comms_all), "top", [len(c) for c in comms_all[:10]])
-c_of = np.zeros(NE2, dtype=np.int32)
-for ci, c in enumerate(comms_all):
-    for x in c:
-        c_of[x] = ci
-TOPN = 8
-c_of_vis = np.where(c_of < TOPN, c_of, -1)
-deg_tr = np.zeros(NE2, dtype=np.int32)
-for h, r, t in TR:
-    deg_tr[h] += 1; deg_tr[t] += 1
+
+TOPN = min(8, len(comms_all))
+c_of_vis = np.where((c_of >= 0) & (c_of < TOPN), c_of, -1)
 comm_names = {}
 for ci in range(TOPN):
     mem = np.where(c_of == ci)[0]
-    top = sorted(mem, key=lambda x: -deg_tr[x])[:2]
-    nm = " · ".join(ename(all_e[x])[:22] for x in top)
+    top = sorted(mem.tolist(), key=lambda x: -int(deg_tr[x]))[:2]
+    nm = " · ".join(ename(ents[x])[:22] for x in top)
     comm_names[ci] = nm[:48] + ("…" if len(nm) > 48 else "")
     print(" community", ci, len(mem), "->", comm_names[ci])
 
@@ -619,10 +616,11 @@ for ci in range(TOPN):
     if len(mem) <= per:
         sample.extend(mem.tolist())
     else:
-        top = sorted(mem, key=lambda x: -deg_tr[x])[: per // 2]
-        rest = [x for x in mem if x not in set(top)]
+        top = sorted(mem.tolist(), key=lambda x: -int(deg_tr[x]))[: per // 2]
+        top_set = set(top)
+        rest = [x for x in mem.tolist() if x not in top_set]
         sample.extend(top + list(rng2.choice(rest, per - len(top), replace=False)))
-rest_c = np.where(c_of >= TOPN)[0]
+rest_c = np.where((c_of >= TOPN) | (c_of < 0))[0]
 if len(rest_c):
     sample.extend(rng2.choice(rest_c, min(80, len(rest_c)), replace=False).tolist())
 sample = np.array(sorted(set(sample)), dtype=np.int64)
@@ -636,7 +634,7 @@ np.fill_diagonal(sim_mat, -2.0)
 nn_k = min(5, max(0, len(sample) - 1))
 nn_idx = np.argsort(-sim_mat, axis=1)[:, :nn_k] if nn_k else np.empty((len(sample), 0), dtype=np.int64)
 points = [{"x": round(float(Y[k, 0]), 4), "y": round(float(Y[k, 1]), 4),
-           "c": int(c_of_vis[ei]), "d": int(deg_tr[ei]), "n": ename(all_e[ei]), "m": all_e[ei],
+           "c": int(c_of_vis[ei]), "d": int(deg_tr[ei]), "n": ename(ents[ei]), "m": ents[ei],
            "nn": [int(j) for j in nn_idx[k]]}
           for k, ei in enumerate(sample)]
 scatter = {"points": points,
@@ -648,5 +646,5 @@ json.dump(scatter, open(os.path.join(OUTD, "scatter.json"), "w", encoding="utf-8
 json.dump({"metrics": metrics, "dim": D, "epochs": EPOCHS, "margin": MARGIN,
            "neg": "uniform, 1 neg/triple, 50% head / 50% tail"},
           open(os.path.join(OUTD, "transe_metrics.json"), "w", encoding="utf-8"), ensure_ascii=False)
-np.savez_compressed(os.path.join(OUTD, "emb.npz"), E=E, R=R, ents=np.array(all_e), rels=np.array(rels_sorted))
+np.savez_compressed(os.path.join(OUTD, "emb.npz"), E=E, R=R, ents=np.array(ents), rels=np.array(rels))
 print("DONE", KEY, "total", round(time.time() - t0, 1), "s")
