@@ -126,6 +126,9 @@ LP_EXPLORE_HTML = """  <div class="card graph-card">
       <label class="sel" style="font-size:12px">跳数
         <select id="exp-hops"><option value="1">1 跳</option><option value="2" selected>2 跳</option></select>
       </label>
+      <label class="sel" style="font-size:12px">节点上限
+        <select id="exp-max"><option value="62" selected>62</option><option value="120">120</option><option value="200">200</option><option value="300">300</option></select>
+      </label>
       <button class="exp-btn" id="exp-path-toggle">两点路径查询</button>
       <button class="exp-btn" id="exp-restore" style="display:none">恢复初始子图</button>
       <span class="exp-msg" id="exp-msg"></span>
@@ -144,6 +147,9 @@ EA_EXPLORE_HTML = """  <div class="card graph-card">
     <div class="exp-bar" id="ea-exp-bar">
       <span class="exp-tag">全图探索</span>
       <div class="exp-ac"><input id="exp-ea-seed" type="search" placeholder="搜索全图任意左/右实体切换双图种子…" autocomplete="off" style="width:280px"><div class="exp-drop" id="exp-ea-drop"></div></div>
+      <label class="sel" style="font-size:12px">单侧上限
+        <select id="exp-ea-max"><option value="18" selected>18</option><option value="30">30</option><option value="45">45</option></select>
+      </label>
       <button class="exp-btn" id="exp-ea-restore" style="display:none">恢复初始子图</button>
       <span class="exp-msg" id="exp-ea-msg"></span>
     </div>
@@ -203,15 +209,16 @@ LP_EXPLORE_JS = """
   async function loadSeed(eid){
     if (!eid) return;
     const hops = el('exp-hops') ? el('exp-hops').value : '2';
+    const maxN = el('exp-max') ? el('exp-max').value : '62';
     setMsg('正在抽取子图…');
     try {
-      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&hops=' + encodeURIComponent(hops));
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&hops=' + encodeURIComponent(hops) + '&max_nodes=' + encodeURIComponent(maxN));
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       curSeed = eid;
       window.__renderLPGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
-      setMsg('已切换至 ' + (j.graph.seed_name || eid));
+      setMsg('已切换至 ' + (j.graph.seed_name || eid) + '（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
 
@@ -236,8 +243,10 @@ LP_EXPLORE_JS = """
   bindAC('path-dst', 'path-dst-drop', null);
 
   if (el('exp-hops')) el('exp-hops').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
+  if (el('exp-max')) el('exp-max').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
     curSeed = origGraph.seed;
+    if (el('exp-max')) el('exp-max').value = '62';
     window.__renderLPGraph(origGraph);
     restoreBtn.style.display = 'none';
     if (el('path-out')) el('path-out').innerHTML = '';
@@ -289,18 +298,21 @@ EA_EXPLORE_JS = """
   const rid = __id;
   const origGraph = B.graph;
   const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
+  let curSeedId = origGraph.seedA, curSide = 'A';
   function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
 
   async function loadEASeed(eid, side){
     if (!eid) return;
+    const maxS = el('exp-ea-max') ? el('exp-ea-max').value : '18';
     setMsg('正在切换双图子图…');
     try {
-      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A'));
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A') + '&max_side=' + encodeURIComponent(maxS));
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curSeedId = eid; curSide = side || 'A';
       window.__renderEAGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
-      setMsg('已切换双图子图');
+      setMsg('已切换双图子图（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
 
@@ -332,7 +344,10 @@ EA_EXPLORE_JS = """
     inp.addEventListener('focus', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 60); });
     inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
   }
+  if (el('exp-ea-max')) el('exp-ea-max').addEventListener('change', () => { if (curSeedId) loadEASeed(curSeedId, curSide); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    curSeedId = origGraph.seedA; curSide = 'A';
+    if (el('exp-ea-max')) el('exp-ea-max').value = '18';
     window.__renderEAGraph(origGraph);
     restoreBtn.style.display = 'none';
     setMsg('已恢复初始双图');

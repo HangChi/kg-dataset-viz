@@ -624,6 +624,7 @@ function hideTip(){ tip.style('opacity', 0); }
   let state = {
     G: null, nodes: [], links: [], evalLinks: [], COL_TYPE: {}, comms: [],
     hovered: null, selected: null, showActors: false, showRel: false, showEval: false,
+    hideIdleArrows: false,
     colorMode: 'type', relFilter: '', searchMatches: [], matchIdx: 0,
     nodeSel: null, linkSel: null, evalSel: null, edgeLabels: null, labSel: null, ring: null, zoom: null,
     onDetailExtra: null,
@@ -690,8 +691,8 @@ function hideTip(){ tip.style('opacity', 0); }
     if (!f){
       state.nodeSel.classed('dim', d => rf ? !relActiveNodes.has(d.i) : false);
       state.linkSel.classed('dim', l => rf ? !linkMatchesRel(l, rf) : false).classed('hl', false)
-        .attr('marker-end', l => linkDirs(l).fwd ? 'url(#arr)' : null)
-        .attr('marker-start', l => linkDirs(l).bwd ? 'url(#arr-rev)' : null);
+        .attr('marker-end', l => (!state.hideIdleArrows && l._dirs.fwd) ? 'url(#arr)' : null)
+        .attr('marker-start', l => (!state.hideIdleArrows && l._dirs.bwd) ? 'url(#arr-rev)' : null);
       state.evalSel.classed('dim', false).classed('hl', false);
       state.edgeLabels.style('display', l => (state.showRel && linkMatchesRel(l, rf)) ? null : 'none');
       state.ring.style('display', 'none');
@@ -702,14 +703,14 @@ function hideTip(){ tip.style('opacity', 0); }
       .classed('dim', l => !linkMatchesRel(l, rf) || (l.source.i !== f.i && l.target.i !== f.i))
       .classed('hl', l => linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i))
       .attr('marker-end', l => {
-        if (!linkDirs(l).fwd) return null;
+        if (!l._dirs.fwd) return null;
         const hl = linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i);
-        return hl ? 'url(#arr-hl)' : 'url(#arr)';
+        return hl ? 'url(#arr-hl)' : (state.hideIdleArrows ? null : 'url(#arr)');
       })
       .attr('marker-start', l => {
-        if (!linkDirs(l).bwd) return null;
+        if (!l._dirs.bwd) return null;
         const hl = linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i);
-        return hl ? 'url(#arr-hl-rev)' : 'url(#arr-rev)';
+        return hl ? 'url(#arr-hl-rev)' : (state.hideIdleArrows ? null : 'url(#arr-rev)');
       });
     state.evalSel
       .classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
@@ -789,18 +790,26 @@ function hideTip(){ tip.style('opacity', 0); }
     if (curSim) curSim.stop();
     svg.selectAll('*').remove();
     const COL_TYPE = {}; (G.types || []).forEach(t => { COL_TYPE[t.name] = t.color; });
-    const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i}));
-    const links = G.links.map(l => ({
-      r: l.r, rt: l.rt, full: l.full, rels: l.rels,
-      source: nodes[l.s], target: nodes[l.t],
-    }));
+    const nodes = G.nodes.map((d, i) => {
+      const nd = Object.assign({}, d, {i});
+      nd._r = rad(nd);
+      return nd;
+    });
+    const links = G.links.map(l => {
+      const obj = {r: l.r, rt: l.rt, full: l.full, rels: l.rels, source: nodes[l.s], target: nodes[l.t]};
+      obj._dirs = linkDirs(obj);
+      return obj;
+    });
     const evalLinks = (G.eval_links || []).map(l => ({
       r: l.r, full: l.full, split: l.split,
       source: nodes[l.s], target: nodes[l.t],
     }));
     const comms = Array.from(new Set(nodes.map(d => d.c))).sort((a, b) => a - b);
+    const isLarge = nodes.length > 110;
+    const hideIdleArrows = links.length > 220;
     state.G = G; state.nodes = nodes; state.links = links; state.evalLinks = evalLinks;
     state.COL_TYPE = COL_TYPE; state.comms = comms;
+    state.hideIdleArrows = hideIdleArrows;
     state.hovered = null; state.selected = null; state.relFilter = '';
     state.searchMatches = []; state.matchIdx = 0;
 
@@ -822,7 +831,7 @@ function hideTip(){ tip.style('opacity', 0); }
     addMarker('arr-test', '#4f8a5f', 6, 'auto');
 
     const root = svg.append('g');
-    const zoom = d3.zoom().scaleExtent([0.45, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+    const zoom = d3.zoom().scaleExtent([0.25, 4]).on('zoom', ev => root.attr('transform', ev.transform));
     svg.call(zoom).on('dblclick.zoom', null);
     state.zoom = zoom;
 
@@ -830,7 +839,7 @@ function hideTip(){ tip.style('opacity', 0); }
       let ns;
       function force(){
         for (const d of ns){
-          const r = rad(d) + pad;
+          const r = d._r + pad;
           if (d.x < r) d.x += (r - d.x) * 0.5;
           else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
           if (d.y < r) d.y += (r - d.y) * 0.5;
@@ -842,18 +851,22 @@ function hideTip(){ tip.style('opacity', 0); }
     }
 
     const sim = d3.forceSimulation(nodes)
-      .force('link', d3.forceLink(links).distance(84).strength(0.38))
-      .force('charge', d3.forceManyBody().strength(d => -300 - d.d * 40).distanceMax(950))
-      .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 13, coreLabel(d) ? Math.min(58, d.n.length * 3.1) : 15)).strength(0.95))
-      .force('x', d3.forceX(W / 2).strength(0.05))
-      .force('y', d3.forceY(H / 2).strength(0.065))
-      .force('bounds', forceBounds(52));
+      .force('link', d3.forceLink(links).distance(isLarge ? 56 : 84).strength(isLarge ? 0.34 : 0.38))
+      .force('charge', d3.forceManyBody().strength(d => isLarge ? (-150 - d.d * 18) : (-300 - d.d * 40)).distanceMax(isLarge ? 520 : 950))
+      .force('collide', d3.forceCollide().radius(d => isLarge ? (d._r + 7) : Math.max(d._r + 13, coreLabel(d) ? Math.min(58, d.n.length * 3.1) : 15)).strength(0.95))
+      .force('x', d3.forceX(W / 2).strength(isLarge ? 0.08 : 0.05))
+      .force('y', d3.forceY(H / 2).strength(isLarge ? 0.095 : 0.065))
+      .force('bounds', forceBounds(isLarge ? 26 : 52));
+    if (isLarge){
+      sim.alphaDecay(0.055);
+      sim.tick(55);
+    }
     curSim = sim;
 
     const linkSel = root.append('g').selectAll('line').data(links).join('line')
       .attr('class', d => 'link' + (linkRels(d).length > 1 ? ' multi' : ''))
-      .attr('marker-end', d => linkDirs(d).fwd ? 'url(#arr)' : null)
-      .attr('marker-start', d => linkDirs(d).bwd ? 'url(#arr-rev)' : null)
+      .attr('marker-end', d => (!hideIdleArrows && d._dirs.fwd) ? 'url(#arr)' : null)
+      .attr('marker-start', d => (!hideIdleArrows && d._dirs.bwd) ? 'url(#arr-rev)' : null)
       .on('mouseenter', (ev, d) => {
         const rs = linkRels(d);
         const rows = rs.map(x => `<small>${x.dir === -1 ? esc(d.target.n) + ' → ' + esc(d.source.n) : esc(d.source.n) + ' → ' + esc(d.target.n)} · <b>${esc(x.r)}</b></small>`).join('');
@@ -897,22 +910,30 @@ function hideTip(){ tip.style('opacity', 0); }
     state.nodeSel = nodeSel; state.linkSel = linkSel; state.evalSel = evalSel;
     state.edgeLabels = edgeLabels; state.labSel = labSel; state.ring = ring;
 
-    sim.on('tick', () => {
+    function paintPositions(){
       linkSel.each(function(d){
-        const dr = linkDirs(d);
+        const dr = d._dirs;
         const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y,
-          rad(d.source) + (dr.bwd ? 5 : 1), rad(d.target) + (dr.fwd ? 5 : 1));
-        d3.select(this).attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2);
+          d.source._r + (dr.bwd ? 5 : 1), d.target._r + (dr.fwd ? 5 : 1));
+        this.setAttribute('x1', x1); this.setAttribute('y1', y1);
+        this.setAttribute('x2', x2); this.setAttribute('y2', y2);
       });
-      evalSel.each(function(d){
-        const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y, rad(d.source) + 1, rad(d.target) + 5);
-        d3.select(this).attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2);
-      });
+      if (evalLinks.length){
+        evalSel.each(function(d){
+          const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y, d.source._r + 1, d.target._r + 5);
+          this.setAttribute('x1', x1); this.setAttribute('y1', y1);
+          this.setAttribute('x2', x2); this.setAttribute('y2', y2);
+        });
+      }
       nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
-      edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      if (state.showRel){
+        edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      }
       const f = state.hovered || state.selected;
       if (f) ring.attr('cx', f.x).attr('cy', f.y);
-    });
+    }
+    sim.on('tick', paintPositions);
+    if (isLarge) paintPositions();
 
     function nodeTip(d){
       return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
@@ -954,7 +975,11 @@ function hideTip(){ tip.style('opacity', 0); }
     if (toolbarBound) return;
     toolbarBound = true;
     el('g-show-actors').addEventListener('change', ev => { state.showActors = ev.target.checked; refresh(); });
-    el('g-show-rel').addEventListener('change', ev => { state.showRel = ev.target.checked; refresh(); });
+    el('g-show-rel').addEventListener('change', ev => {
+      state.showRel = ev.target.checked;
+      if (state.showRel && state.edgeLabels) state.edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      refresh();
+    });
     el('g-show-eval').addEventListener('change', ev => { state.showEval = ev.target.checked; refresh(); });
     el('g-rel-filter').addEventListener('change', ev => { state.relFilter = ev.target.value; refresh(); });
     el('g-color').addEventListener('change', ev => {

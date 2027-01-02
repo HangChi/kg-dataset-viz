@@ -318,6 +318,9 @@ footer b{color:var(--muted); font-weight:500}
     <div class="exp-bar" id="ea-exp-bar">
       <span class="exp-tag">全图探索</span>
       <div class="exp-ac"><input id="exp-ea-seed" type="search" placeholder="搜索全图任意左/右实体切换双图种子…" autocomplete="off" style="width:280px"><div class="exp-drop" id="exp-ea-drop"></div></div>
+      <label class="sel" style="font-size:12px">单侧上限
+        <select id="exp-ea-max"><option value="18" selected>18</option><option value="30">30</option><option value="45">45</option></select>
+      </label>
       <button class="exp-btn" id="exp-ea-restore" style="display:none">恢复初始子图</button>
       <span class="exp-msg" id="exp-ea-msg"></span>
     </div>
@@ -946,18 +949,21 @@ function hideTip(){ tip.style('opacity', 0); }
   const rid = __id;
   const origGraph = B.graph;
   const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
+  let curSeedId = origGraph.seedA, curSide = 'A';
   function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
 
   async function loadEASeed(eid, side){
     if (!eid) return;
+    const maxS = el('exp-ea-max') ? el('exp-ea-max').value : '18';
     setMsg('正在切换双图子图…');
     try {
-      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A'));
+      const r = await fetch('/api/subgraph/' + encodeURIComponent(rid) + '?seed=' + encodeURIComponent(eid) + '&side=' + encodeURIComponent(side || 'A') + '&max_side=' + encodeURIComponent(maxS));
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curSeedId = eid; curSide = side || 'A';
       window.__renderEAGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
-      setMsg('已切换双图子图');
+      setMsg('已切换双图子图（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
 
@@ -989,7 +995,10 @@ function hideTip(){ tip.style('opacity', 0); }
     inp.addEventListener('focus', () => { clearTimeout(timer); timer = setTimeout(() => query(inp.value), 60); });
     inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
   }
+  if (el('exp-ea-max')) el('exp-ea-max').addEventListener('change', () => { if (curSeedId) loadEASeed(curSeedId, curSide); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    curSeedId = origGraph.seedA; curSide = 'A';
+    if (el('exp-ea-max')) el('exp-ea-max').value = '18';
     window.__renderEAGraph(origGraph);
     restoreBtn.style.display = 'none';
     setMsg('已恢复初始双图');
