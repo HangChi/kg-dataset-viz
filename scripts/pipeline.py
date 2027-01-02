@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """通用流水线：分析 + TransE 嵌入 + 子图 + t-SNE，产出 out/<DS>/{base,scatter,transe_metrics}.json"""
-import json, os, sys, time, collections, math, random
+import html, json, os, sys, time, collections, math, random
 import numpy as np
 import networkx as nx
 from sklearn.manifold import TSNE
@@ -12,6 +12,7 @@ DATA = os.path.join(ROOT, "data")
 OUT = os.path.join(ROOT, "out")
 
 KEY = sys.argv[1]
+BASE_ONLY = "--base-only" in sys.argv[2:]
 CFG = DATASETS[KEY]
 DS = os.path.join(DATA, CFG["dir"])
 OUTD = os.path.join(OUT, KEY)
@@ -103,7 +104,9 @@ train_e = {e for h, r, t in train for e in (h, t)}
 test_e = {e for h, r, t in test for e in (h, t)}
 test_unseen_e = len(test_e - train_e)
 test_unseen_triples = sum(1 for h, r, t in test if h not in train_e or t not in train_e)
-rel_test_unseen = len({r for h, r, t in test} - {r for h, r, t in train})
+test_rel_set = {r for h, r, t in test}
+test_rel_n = len(test_rel_set)
+rel_test_unseen = len(test_rel_set - {r for h, r, t in train})
 deg1 = sum(1 for e in ents if deg[e] == 1)
 
 top_ents = sorted(ents, key=lambda e: -deg[e])[:14]
@@ -116,29 +119,32 @@ splits = [
 ]
 
 # 自环示例（最多 3 个不同关系）
-sl_examples = [gloss(r) for r, _ in self_loop_by_rel.most_common(3)]
+sl_examples = [html.escape(gloss(r)) for r, _ in self_loop_by_rel.most_common(3)]
 sl_note = ("，如 " + "、".join(sl_examples)) if sl_examples else ""
 
 tri_total = len(all_triples)
 
 def check_items():
+    dup_note = "；三个划分内与划分间均无重复三元组" if dup_cross == 0 else ""
     items = [
-        {"cls": "", "html": f"<b>{NE:,}</b> 个实体、<b>{NR:,}</b> 个关系、<b>{tri_total:,}</b> 条三元组；三个划分内与划分间均无重复三元组"},
+        {"cls": "", "html": f"<b>{NE:,}</b> 个实体、<b>{NR:,}</b> 个关系、<b>{tri_total:,}</b> 条三元组{dup_note}"},
         {"cls": "", "html": f"连通分量 <b>{len(comps)}</b> 个，最大分量 <b>{comp_sizes[0]:,}</b> 个实体（占 <b>{round(100*comp_sizes[0]/NE,1)}%</b>）" + (f"<small>其余分量合计 {NE-comp_sizes[0]:,} 个节点</small>" if comp_sizes[0] < NE else "")},
     ]
+    if dup_cross:
+        items.append({"cls": "warn", "html": f"重复三元组 <b>{dup_cross:,}</b> 条<small>同一三元组出现在多个划分或同一划分内多次</small>"})
     if self_loops:
         items.append({"cls": "warn", "html": f"自环三元组 <b>{self_loops:,}</b> 条{sl_note}<small>头尾为同一实体，TransE 会给出「r ≈ 0」的退化解</small>"})
     else:
         items.append({"cls": "", "html": "没有自环三元组（h = t）"})
-    items.append({"cls": "warn", "html": f"度数为 1 的悬挂实体 <b>{deg1:,}</b> 个<small>训练信号极少，链路预测时往往是难点</small>"})
+    items.append({"cls": "warn" if deg1 else "", "html": f"度数为 1 的悬挂实体 <b>{deg1:,}</b> 个<small>训练信号极少，链路预测时往往是难点</small>"})
     if test_unseen_e:
         items.append({"cls": "warn", "html": f"test 中出现但 train 未见过的实体 <b>{test_unseen_e:,}</b> 个，涉及 <b>{test_unseen_triples:,}</b> 条三元组<small>直推式（transductive）模型只能靠邻居猜，细分评测常把它们单列</small>"})
     else:
         items.append({"cls": "", "html": "test 中所有实体都在 train 中出现过（无实体冷启动）"})
     if rel_test_unseen:
-        items.append({"cls": "warn", "html": f"test 中出现但 train 未见过的关系 <b>{rel_test_unseen}</b> 个"})
+        items.append({"cls": "warn", "html": f"test 中出现但 train 未见过的关系 <b>{rel_test_unseen:,}</b> 个（test 共涉及 {test_rel_n:,} 个关系）"})
     else:
-        items.append({"cls": "", "html": f"test 涉及的 <b>{NR}</b> 个关系在 train 中全部出现，无「关系冷启动」"})
+        items.append({"cls": "", "html": f"test 涉及的 <b>{test_rel_n:,}</b> 个关系在 train 中全部出现，无「关系冷启动」"})
     return items
 
 # ---------- 通用子图抽取 ----------
@@ -271,6 +277,44 @@ else:
 
 print(f"subgraph: nodes={len(nodes)} links={len(links)} comms={len(comms)} hubcap={HUB_CAP}",
       collections.Counter(n["t"] for n in nodes))
+
+# ---------- 组装并写入 base.json ----------
+base = {
+    "meta": {
+        "dataset": KEY, "source": CFG["source"], "paper": CFG["paper"], "family": CFG["family"],
+        "entities": NE, "relations": NR,
+        "triples": {"train": len(train), "valid": len(valid), "test": len(test)},
+        "avg_degree": round(sum(deg.values()) / NE, 2),
+        "median_degree": sorted(deg.values())[NE // 2],
+        "max_degree": maxd,
+        "max_degree_ent": ename(max(ents, key=lambda e: deg[e])),
+        "named": sum(1 for e in ents if e in names and names[e] != e) or NE,
+        "ent_note": CFG["ent_note"], "rel_note": CFG["rel_note"],
+        "rel_cap": CFG["rel_cap"], "deg_cap": CFG["deg_cap"], "ent_cap": CFG["ent_cap"],
+        "scatter_desc": CFG["scatter_desc"],
+        "foot": CFG["foot"].format(tri=f"{tri_total:,}"),
+        "has_defs": bool(defs),
+    },
+    "splits": splits,
+    "relations": {"top": top_rels_data, "cardinality": card_stats,
+                  "max_rel": {"gloss": top_rels_data[0]["gloss"], "n": top_rels_data[0]["all"]},
+                  "min_rel_n": min(rel_freq.values()) if rel_freq else 0},
+    "degree": {"ccdf": arr},
+    "top_entities": top_ents_data,
+    "components": {"count": len(comps), "largest": comp_sizes[0],
+                   "largest_pct": round(100 * comp_sizes[0] / NE, 1), "sizes": comp_sizes[:6]},
+    "checks": {"items": check_items(), "dup_cross_split": dup_cross, "self_loops": self_loops,
+               "deg1_entities": deg1, "test_unseen_entities": test_unseen_e,
+               "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_test_unseen,
+               "test_relations": test_rel_n},
+    "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": CFG["seed_name"],
+              "desc": graph_desc, "types": graph_types, "n_comms": len(comms),
+              "comm_sizes": comm_sizes},
+}
+json.dump(base, open(os.path.join(OUTD, "base.json"), "w", encoding="utf-8"), ensure_ascii=False)
+if BASE_ONLY:
+    print("DONE (base-only)", KEY)
+    sys.exit(0)
 
 # ---------- TransE ----------
 all_e = sorted({e for h, r, t in all_triples for e in (h, t)})
@@ -407,39 +451,7 @@ scatter = {"points": points,
            "comms": [{"id": i, "name": comm_names[i], "size": len(comms_all[i])} for i in range(TOPN)],
            "perplexity": 30, "dim": D, "topn": TOPN, "per": per, "rest": 80}
 
-# ---------- 写入 ----------
-base = {
-    "meta": {
-        "dataset": KEY, "source": CFG["source"], "paper": CFG["paper"], "family": CFG["family"],
-        "entities": NE, "relations": NR,
-        "triples": {"train": len(train), "valid": len(valid), "test": len(test)},
-        "avg_degree": round(sum(deg.values()) / NE, 2),
-        "median_degree": sorted(deg.values())[NE // 2],
-        "max_degree": maxd,
-        "max_degree_ent": ename(max(ents, key=lambda e: deg[e])),
-        "named": sum(1 for e in ents if e in names and names[e] != e) or NE,
-        "ent_note": CFG["ent_note"], "rel_note": CFG["rel_note"],
-        "rel_cap": CFG["rel_cap"], "deg_cap": CFG["deg_cap"], "ent_cap": CFG["ent_cap"],
-        "scatter_desc": CFG["scatter_desc"],
-        "foot": CFG["foot"].format(tri=f"{tri_total:,}"),
-        "has_defs": bool(defs),
-    },
-    "splits": splits,
-    "relations": {"top": top_rels_data, "cardinality": card_stats,
-                  "max_rel": {"gloss": top_rels_data[0]["gloss"], "n": top_rels_data[0]["all"]},
-                  "min_rel_n": min(rel_freq.values()) if rel_freq else 0},
-    "degree": {"ccdf": arr},
-    "top_entities": top_ents_data,
-    "components": {"count": len(comps), "largest": comp_sizes[0],
-                   "largest_pct": round(100 * comp_sizes[0] / NE, 1), "sizes": comp_sizes[:6]},
-    "checks": {"items": check_items(), "dup_cross_split": dup_cross, "self_loops": self_loops,
-               "deg1_entities": deg1, "test_unseen_entities": test_unseen_e,
-               "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_test_unseen},
-    "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": CFG["seed_name"],
-              "desc": graph_desc, "types": graph_types, "n_comms": len(comms),
-              "comm_sizes": comm_sizes},
-}
-json.dump(base, open(os.path.join(OUTD, "base.json"), "w", encoding="utf-8"), ensure_ascii=False)
+# ---------- 写入嵌入产物 ----------
 json.dump(scatter, open(os.path.join(OUTD, "scatter.json"), "w", encoding="utf-8"), ensure_ascii=False)
 json.dump({"metrics": metrics, "dim": D, "epochs": EPOCHS, "margin": MARGIN,
            "neg": "uniform, 1 neg/triple, 50% head / 50% tail"},

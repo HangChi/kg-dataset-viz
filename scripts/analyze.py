@@ -35,11 +35,11 @@ def rshort(rel):
 
 # Top 关系的中文注释（用于统计图）
 REL_GLOSS = {
-    "/award/award_nominee/award_nominations./award/award_nomination/award_nominee": "提名 · 被提名者",
+    "/award/award_nominee/award_nominations./award/award_nomination/award_nominee": "提名 · 共同提名者",
     "/film/film/release_date_s./film/film_regional_release_date/film_release_region": "上映地区",
     "/award/award_nominee/award_nominations./award/award_nomination/award": "提名 · 奖项",
     "/people/person/profession": "职业",
-    "/award/award_category/nominees./award/award_nomination/nominated_for": "提名 · 作品",
+    "/award/award_category/nominees./award/award_nomination/nominated_for": "奖项 · 提名作品",
     "/film/actor/film./film/performance/film": "演员 · 参演电影",
     "/film/film/genre": "电影 · 类型",
     "/award/award_winner/awards_won./award/award_honor/award_winner": "获奖 · 获得者",
@@ -119,7 +119,9 @@ train_e = {e for h, r, t in train for e in (h, t)}
 test_e = {e for h, r, t in test for e in (h, t)}
 test_unseen_e = len(test_e - train_e)
 test_unseen_triples = sum(1 for h, r, t in test if h not in train_e or t not in train_e)
-rel_test_unseen = len({r for h, r, t in test} - {r for h, r, t in train})
+test_rel_set = {r for h, r, t in test}
+test_rel_n = len(test_rel_set)
+rel_test_unseen = len(test_rel_set - {r for h, r, t in train})
 deg1 = sum(1 for e in ents if deg[e] == 1)
 
 top_ents = sorted(ents, key=lambda e: -deg[e])[:14]
@@ -222,6 +224,7 @@ base = {
         "dup_within_split": 0, "dup_across_split": dup_cross, "self_loops": self_loops,
         "deg1_entities": deg1, "test_unseen_entities": test_unseen_e,
         "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_test_unseen,
+        "test_relations": test_rel_n,
         "self_loop_top": [{"rel": rshort(r), "n": n} for r, n in self_loop_by_rel.most_common(3)],
     },
     "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": ename(seed),
