@@ -175,17 +175,34 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .graph-body{display:flex; align-items:stretch}
 .graph-stage{position:relative; flex:1 1 auto; min-width:0; background:
   radial-gradient(circle at 1px 1px, #e9e3d6 1px, transparent 0) 0 0/22px 22px, #fbf9f4}
-#kg{width:100%; height:auto; display:block; touch-action:none; user-select:none}
-.hint{position:absolute; left:14px; bottom:12px; font-size:11.5px; color:#8d8679; background:rgba(251,249,244,.86); padding:3px 8px; border-radius:6px; pointer-events:none}
+#kg{width:100%; height:auto; display:block; touch-action:none; user-select:none; cursor:grab}
+#kg:active{cursor:grabbing}
+.graph-card.is-fs{position:fixed; inset:0; z-index:120; border-radius:0; border:none; display:flex; flex-direction:column; background:var(--card)}
+.graph-card.is-fs .graph-body{flex:1 1 auto; min-height:0}
+.graph-card.is-fs .graph-stage{display:flex; align-items:stretch}
+.graph-card.is-fs #kg{height:100%}
+.graph-card.is-fs .detail{min-height:0; max-height:100%; overflow:auto}
+.graph-card.detail-collapsed .detail{display:none}
+.stage-toggle{position:absolute; top:12px; right:12px; z-index:8; height:28px; padding:0 10px; border-radius:7px; border:1px solid var(--line-2); background:rgba(255,253,249,.92); backdrop-filter:blur(6px); color:#45413a; font:500 11.5px/1 inherit; cursor:pointer; box-shadow:0 2px 8px rgba(20,18,14,.07); transition:background .14s, border-color .14s, color .14s}
+.stage-toggle:hover{background:#fff; border-color:#bfb5a2; color:var(--ink)}
+.canvas-ctrls{position:absolute; right:12px; bottom:12px; z-index:8; display:inline-flex; align-items:center; gap:2px; padding:3px; border-radius:9px; border:1px solid var(--line-2); background:rgba(255,253,249,.93); backdrop-filter:blur(8px); box-shadow:0 4px 14px rgba(20,18,14,.10)}
+.canvas-ctrls button{height:26px; min-width:26px; padding:0 7px; border:none; border-radius:6px; background:transparent; color:#3a362f; font:500 11.5px/1 inherit; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background .12s, color .12s}
+.canvas-ctrls button:hover{background:#efeae0; color:var(--ink)}
+.canvas-ctrls button.on{background:#1c1b19; color:#fffdf8}
+.canvas-ctrls .c-pct{font-family:var(--mono); font-size:11px; min-width:42px; color:var(--muted)}
+.canvas-ctrls .c-sep{width:1px; height:14px; background:var(--line-2); margin:0 2px}
+.hint{position:absolute; left:12px; bottom:12px; font-size:11px; color:#8d8679; background:rgba(251,249,244,.88); padding:4px 9px; border-radius:6px; pointer-events:none; max-width:calc(100% - 280px)}
 .node circle{stroke:#fffdf8; stroke-width:1.6px; transition:opacity .18s}
+.node.pinned circle{stroke:#1c1b19; stroke-width:2px; stroke-dasharray:3 2}
 .node.dim{opacity:.13}
 .node text{pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:3px; stroke-linejoin:round; fill:#2b2823; font-size:10.5px; font-weight:500}
 .node text.lbl-film{font-size:11.5px; font-weight:650; fill:#111}
 .node text.lbl-dir{font-size:12px; font-weight:700; fill:#111}
-.link{stroke:#c3bbab; stroke-width:1.2px; stroke-opacity:.6; transition:opacity .18s, stroke .18s; cursor:pointer}
-.link.dim{stroke-opacity:.08}
-.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.8px}
-.link.multi{stroke-width:1.65px; stroke:#a59c89}
+.link{stroke:#c3bbab; stroke-width:1.4px; stroke-opacity:.58; stroke-linecap:round; transition:opacity .18s, stroke .18s; cursor:pointer}
+.link:hover{stroke:#b45309; stroke-opacity:.95; stroke-width:2.3px}
+.link.dim{stroke-opacity:.07}
+.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:2px}
+.link.multi{stroke-width:1.85px; stroke:#a59c89}
 .elink{stroke-width:1.4px; stroke-dasharray:5 4; stroke-opacity:.75; transition:opacity .18s; cursor:pointer}
 .elink.valid{stroke:#c98a3c}
 .elink.test{stroke:#4f8a5f}
@@ -222,8 +239,12 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .d-top li span:last-child{font-family:var(--mono); color:var(--muted); font-size:11.5px}
 
 .graph-foot{padding:11px 18px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center}
-.legend{display:flex; flex-wrap:wrap; gap:6px 14px}
-.lg{display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#4d4840}
+.legend{display:flex; flex-wrap:wrap; gap:5px 8px}
+.lg{display:inline-flex; align-items:center; gap:5px; font-size:12px; color:#4d4840; padding:2px 8px; border-radius:99px; border:1px solid transparent; cursor:pointer; user-select:none; transition:background .13s, border-color .13s, opacity .13s}
+.lg:hover{background:#f3eee3; border-color:var(--line)}
+.lg.on{background:#1c1b19; color:#fffdf8; border-color:#1c1b19}
+.lg.on em{color:#b9b2a3}
+.lg.dim{opacity:.42}
 .lg i{width:9px; height:9px; border-radius:50%; display:inline-block}
 .lg em{font-style:normal; color:var(--faint); font-family:var(--mono); font-size:11px}
 .legend-note{font-size:11.5px; color:var(--faint); margin-left:auto}
@@ -415,7 +436,17 @@ __CHIPS__
     <div class="graph-body">
       <div class="graph-stage">
         <svg id="kg" viewBox="0 0 880 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="知识图谱子图"></svg>
-        <div class="hint">拖拽节点 · 滚轮缩放 · 悬停边看平行/逆向关系 · 点击节点查看邻居</div>
+        <button class="stage-toggle" id="g-toggle-detail" title="收起或展开右侧详情面板">收起侧栏</button>
+        <div class="canvas-ctrls" aria-label="画布控制">
+          <button id="g-zoom-out" title="缩小 (-)">−</button>
+          <button class="c-pct" id="g-zoom-pct" title="点击自适应全览 (F)">100%</button>
+          <button id="g-zoom-in" title="放大 (+)">+</button>
+          <span class="c-sep"></span>
+          <button id="g-fit" title="自适应全览 (F / 0)">全览</button>
+          <button id="g-freeze" title="冻结或恢复力导向布局">冻结</button>
+          <button id="g-fs" title="全屏查看画布 (Esc 退出)">全屏</button>
+        </div>
+        <div class="hint">拖空白平移 · 拖节点固定位置（双击释放/聚焦）· 点图例筛选 · F 全览</div>
       </div>
       <aside class="detail" id="g-detail"></aside>
     </div>
@@ -776,8 +807,9 @@ function hideTip(){ tip.style('opacity', 0); }
 
   function refresh(){
     if (!state.nodeSel) return;
-    const f = state.hovered || state.selected;
+    const f = state.selected || state.hovered;
     const rf = state.relFilter;
+    const lf = state.legendFilter;
     let relActiveNodes = null;
     if (rf){
       relActiveNodes = new Set();
@@ -786,21 +818,24 @@ function hideTip(){ tip.style('opacity', 0); }
         state.evalLinks.forEach(l => { if (l.r === rf){ relActiveNodes.add(l.source.i); relActiveNodes.add(l.target.i); } });
       }
     }
+    const matchLegend = d => !lf || (state.colorMode === 'type' ? d.t === lf : String(d.c) === String(lf));
     const nb = f ? neighOf(f) : null;
     state.labSel.style('display', d => {
       if (f && nb.has(d.i)) return null;
       if (rf && !relActiveNodes.has(d.i)) return 'none';
+      if (lf && !matchLegend(d)) return 'none';
       if (coreLabel(d)) return null;
       return state.showActors ? null : 'none';
     });
     state.evalSel.style('display', l => (!state.showEval || (rf && l.r !== rf)) ? 'none' : null);
     if (!f){
-      state.nodeSel.classed('dim', d => rf ? !relActiveNodes.has(d.i) : false);
-      state.linkSel.classed('dim', l => rf ? !linkMatchesRel(l, rf) : false).classed('hl', false)
+      const isActiveNode = d => (!rf || relActiveNodes.has(d.i)) && matchLegend(d);
+      state.nodeSel.classed('dim', d => !isActiveNode(d));
+      state.linkSel.classed('dim', l => (rf && !linkMatchesRel(l, rf)) || (lf && !matchLegend(l.source) && !matchLegend(l.target))).classed('hl', false)
         .attr('marker-end', l => (!state.hideIdleArrows && l._dirs.fwd) ? 'url(#arr)' : null)
         .attr('marker-start', l => (!state.hideIdleArrows && l._dirs.bwd) ? 'url(#arr-rev)' : null);
       state.evalSel.classed('dim', false).classed('hl', false);
-      state.edgeLabels.style('display', l => (state.showRel && linkMatchesRel(l, rf)) ? null : 'none');
+      state.edgeLabels.style('display', l => (state.showRel && linkMatchesRel(l, rf) && (!lf || matchLegend(l.source) || matchLegend(l.target))) ? null : 'none');
       state.ring.style('display', 'none');
       return;
     }
@@ -838,8 +873,37 @@ function hideTip(){ tip.style('opacity', 0); }
     }
   }
 
+  function fitView(animate){
+    if (!state.zoom || !state.nodes.length) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    state.nodes.forEach(d => {
+      if (!Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+      const r = d._r || 10;
+      if (d.x - r < minX) minX = d.x - r;
+      if (d.x + r > maxX) maxX = d.x + r;
+      if (d.y - r < minY) minY = d.y - r;
+      if (d.y + r > maxY) maxY = d.y + r;
+    });
+    if (!Number.isFinite(minX)) return;
+    const pad = 42, bw = Math.max(80, maxX - minX), bh = Math.max(80, maxY - minY);
+    const k = Math.max(0.32, Math.min(1.45, Math.min((W - pad * 2) / bw, (H - pad * 2) / bh)));
+    const tx = W / 2 - ((minX + maxX) / 2) * k;
+    const ty = H / 2 - ((minY + maxY) / 2) * k;
+    const t = d3.zoomIdentity.translate(tx, ty).scale(k);
+    if (animate) svg.transition().duration(420).call(state.zoom.transform, t);
+    else svg.call(state.zoom.transform, t);
+  }
+
   function select(d){
     state.selected = d || null;
+    if (d){
+      const card = document.querySelector('#sec-graph .graph-card');
+      if (card && card.classList.contains('detail-collapsed')){
+        card.classList.remove('detail-collapsed');
+        const btn = el('g-toggle-detail');
+        if (btn) btn.textContent = '收起侧栏';
+      }
+    }
     refresh();
     renderDetail(state.selected);
   }
@@ -916,7 +980,9 @@ function hideTip(){ tip.style('opacity', 0); }
     state.G = G; state.nodes = nodes; state.links = links; state.evalLinks = evalLinks;
     state.COL_TYPE = COL_TYPE; state.comms = comms;
     state.hideIdleArrows = hideIdleArrows;
-    state.hovered = null; state.selected = null; state.relFilter = '';
+    state.hovered = null; state.selected = null; state.relFilter = ''; state.legendFilter = null; state.frozen = false;
+    const fzBtn = el('g-freeze');
+    if (fzBtn){ fzBtn.classList.remove('on'); fzBtn.textContent = '冻结'; }
     state.searchMatches = []; state.matchIdx = 0;
 
     el('graph-title').textContent = `交互式图谱 · 以 ${G.seed_name || (nodes[0] && nodes[0].n) || '种子实体'} 为种子`;
@@ -937,7 +1003,11 @@ function hideTip(){ tip.style('opacity', 0); }
     addMarker('arr-test', '#4f8a5f', 6, 'auto');
 
     const root = svg.append('g');
-    const zoom = d3.zoom().scaleExtent([0.25, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+    const zoom = d3.zoom().scaleExtent([0.25, 4]).on('zoom', ev => {
+      root.attr('transform', ev.transform);
+      const zp = el('g-zoom-pct');
+      if (zp) zp.textContent = Math.round(ev.transform.k * 100) + '%';
+    });
     svg.call(zoom).on('dblclick.zoom', null);
     state.zoom = zoom;
 
@@ -997,9 +1067,25 @@ function hideTip(){ tip.style('opacity', 0); }
     const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
       .attr('class', 'node').style('cursor', 'pointer')
       .call(d3.drag()
-        .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
-        .on('drag', (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
-        .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+        .on('start', (ev, d) => {
+          d._dragStartX = ev.x; d._dragStartY = ev.y; d._dragMoved = false;
+          if (!ev.active && !state.frozen) sim.alphaTarget(0.2).restart();
+          d.fx = d.x; d.fy = d.y;
+        })
+        .on('drag', (ev, d) => {
+          if (Math.hypot(ev.x - d._dragStartX, ev.y - d._dragStartY) > 4) d._dragMoved = true;
+          d.fx = ev.x; d.fy = ev.y;
+          if (state.frozen){ d.x = ev.x; d.y = ev.y; paintPositions(); }
+        })
+        .on('end', (ev, d) => {
+          if (!ev.active) sim.alphaTarget(0);
+          if (d._dragMoved){
+            d._pinned = true;
+            nodeSel.classed('pinned', n => !!n._pinned);
+          } else if (!d._pinned){
+            d.fx = null; d.fy = null;
+          }
+        }));
 
     nodeSel.append('circle')
       .attr('r', rad)
@@ -1035,20 +1121,31 @@ function hideTip(){ tip.style('opacity', 0); }
       if (state.showRel){
         edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
       }
-      const f = state.hovered || state.selected;
+      const f = state.selected || state.hovered;
       if (f) ring.attr('cx', f.x).attr('cy', f.y);
     }
     sim.on('tick', paintPositions);
     if (isLarge) paintPositions();
 
     function nodeTip(d){
-      return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
+      return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条${d._pinned ? ' · 已固定（双击释放）' : ''}</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
     }
     nodeSel
-      .on('mouseenter', (ev, d) => { state.hovered = d; refresh(); showTip(nodeTip(d), ev); })
+      .on('mouseenter', (ev, d) => { state.hovered = d; if (!state.selected) refresh(); showTip(nodeTip(d), ev); })
       .on('mousemove', ev => moveTip(ev))
-      .on('mouseleave', () => { state.hovered = null; refresh(); hideTip(); })
-      .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
+      .on('mouseleave', () => { state.hovered = null; if (!state.selected) refresh(); hideTip(); })
+      .on('click', (ev, d) => { ev.stopPropagation(); if (d._dragMoved){ d._dragMoved = false; return; } select(d); })
+      .on('dblclick', (ev, d) => {
+        ev.stopPropagation();
+        if (d._pinned){
+          d._pinned = false; d.fx = null; d.fy = null;
+          nodeSel.classed('pinned', n => !!n._pinned);
+          if (!state.frozen) sim.alpha(0.3).restart();
+        } else {
+          select(d);
+          focusNode(d, true);
+        }
+      });
     svg.on('click', () => select(null));
 
     // eval toggle & rel filter options
@@ -1062,24 +1159,42 @@ function hideTip(){ tip.style('opacity', 0); }
       `<option value="${esc(r)}">${esc(r)} (${c})</option>`).join('');
     rfSel.value = '';
 
-    // legends
+    // clickable filter legends
+    function syncLegendUI(){
+      const wrap = el(state.colorMode === 'type' ? 'g-legend-type' : 'g-legend-comm');
+      if (!wrap) return;
+      wrap.querySelectorAll('.lg').forEach(sp => {
+        sp.classList.toggle('on', state.legendFilter != null && sp.dataset.val === String(state.legendFilter));
+        sp.classList.toggle('dim', state.legendFilter != null && sp.dataset.val !== String(state.legendFilter));
+      });
+    }
     const tcount = d3.rollup(nodes, v => v.length, d => d.t);
     el('g-legend-type').innerHTML = (G.types || []).filter(t => tcount.has(t.name)).map(t =>
-      `<span class="lg"><i style="background:${t.color}"></i>${esc(t.name)}<em>${tcount.get(t.name)}</em></span>`).join('');
+      `<span class="lg" data-val="${esc(t.name)}" title="点击按类型筛选高亮"><i style="background:${t.color}"></i>${esc(t.name)}<em>${tcount.get(t.name)}</em></span>`).join('');
     const ccount = d3.rollup(nodes, v => v.length, d => d.c);
     el('g-legend-comm').innerHTML = comms.map(c =>
-      `<span class="lg"><i style="background:${COMM_COLS[c % COMM_COLS.length]}"></i>社区 ${c + 1}<em>${ccount.get(c)}</em></span>`).join('');
+      `<span class="lg" data-val="${c}" title="点击按社区筛选高亮"><i style="background:${COMM_COLS[c % COMM_COLS.length]}"></i>社区 ${c + 1}<em>${ccount.get(c)}</em></span>`).join('');
+    ['g-legend-type', 'g-legend-comm'].forEach(id => {
+      el(id).querySelectorAll('.lg').forEach(sp => sp.onclick = () => {
+        const v = sp.dataset.val;
+        state.legendFilter = (state.legendFilter === v) ? null : v;
+        syncLegendUI();
+        refresh();
+      });
+    });
+    state.syncLegendUI = syncLegendUI;
     const rawTris = links.reduce((acc, l) => acc + linkRels(l).length, 0);
     el('g-note').textContent = `子图：${nodes.length} 实体 / ${links.length} 边（${rawTris} 三元组）`;
 
     renderDetail(null);
-    setTimeout(refresh, 50);
-    window.__kg = {nodes, links, evalLinks};
+    setTimeout(() => { refresh(); fitView(false); }, 90);
+    window.__kg = {nodes, links, evalLinks, fitView};
   }
 
   function bindToolbar(){
     if (toolbarBound) return;
     toolbarBound = true;
+    const graphCard = document.querySelector('#sec-graph .graph-card');
     el('g-show-actors').addEventListener('change', ev => { state.showActors = ev.target.checked; refresh(); });
     el('g-show-rel').addEventListener('change', ev => {
       state.showRel = ev.target.checked;
@@ -1090,14 +1205,73 @@ function hideTip(){ tip.style('opacity', 0); }
     el('g-rel-filter').addEventListener('change', ev => { state.relFilter = ev.target.value; refresh(); });
     el('g-color').addEventListener('change', ev => {
       state.colorMode = ev.target.value;
+      state.legendFilter = null;
       if (state.nodeSel) state.nodeSel.select('circle').attr('fill', d => state.colorMode === 'type' ? (state.COL_TYPE[d.t] || '#94a3b8') : COMM_COLS[d.c % COMM_COLS.length]);
       el('g-legend-type').style.display = state.colorMode === 'type' ? '' : 'none';
       el('g-legend-comm').style.display = state.colorMode === 'comm' ? '' : 'none';
+      if (state.syncLegendUI) state.syncLegendUI();
+      refresh();
     });
     el('g-reset').addEventListener('click', () => {
-      el('g-rel-filter').value = ''; state.relFilter = '';
-      if (state.zoom) svg.transition().duration(500).call(state.zoom.transform, d3.zoomIdentity);
+      el('g-rel-filter').value = ''; state.relFilter = ''; state.legendFilter = null;
+      state.nodes.forEach(n => { n.fx = null; n.fy = null; n._pinned = false; });
+      if (state.nodeSel) state.nodeSel.classed('pinned', false);
+      if (state.frozen){
+        state.frozen = false;
+        const fz = el('g-freeze');
+        if (fz){ fz.classList.remove('on'); fz.textContent = '冻结'; }
+      }
+      if (curSim) curSim.alpha(0.35).restart();
+      if (state.syncLegendUI) state.syncLegendUI();
       select(null);
+      fitView(true);
+    });
+    if (el('g-zoom-in')) el('g-zoom-in').addEventListener('click', () => { if (state.zoom) svg.transition().duration(240).call(state.zoom.scaleBy, 1.28); });
+    if (el('g-zoom-out')) el('g-zoom-out').addEventListener('click', () => { if (state.zoom) svg.transition().duration(240).call(state.zoom.scaleBy, 0.78); });
+    if (el('g-zoom-pct')) el('g-zoom-pct').addEventListener('click', () => fitView(true));
+    if (el('g-fit')) el('g-fit').addEventListener('click', () => fitView(true));
+    if (el('g-freeze')) el('g-freeze').addEventListener('click', () => {
+      state.frozen = !state.frozen;
+      const b = el('g-freeze');
+      b.classList.toggle('on', state.frozen);
+      b.textContent = state.frozen ? '继续' : '冻结';
+      if (curSim){ if (state.frozen) curSim.stop(); else curSim.alpha(0.35).restart(); }
+    });
+    if (el('g-fs')) el('g-fs').addEventListener('click', () => {
+      if (!graphCard) return;
+      const on = graphCard.classList.toggle('is-fs');
+      document.body.style.overflow = on ? 'hidden' : '';
+      const b = el('g-fs');
+      b.classList.toggle('on', on);
+      b.textContent = on ? '退出全屏' : '全屏';
+      setTimeout(() => fitView(false), 40);
+    });
+    if (el('g-toggle-detail')) el('g-toggle-detail').addEventListener('click', () => {
+      if (!graphCard) return;
+      const collapsed = graphCard.classList.toggle('detail-collapsed');
+      el('g-toggle-detail').textContent = collapsed ? '展开详情' : '收起侧栏';
+      setTimeout(() => fitView(true), 40);
+    });
+    document.addEventListener('keydown', ev => {
+      if (ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return;
+      if (ev.key === 'Escape'){
+        if (graphCard && graphCard.classList.contains('is-fs')){
+          graphCard.classList.remove('is-fs');
+          document.body.style.overflow = '';
+          const b = el('g-fs');
+          if (b){ b.classList.remove('on'); b.textContent = '全屏'; }
+        } else if (state.selected || state.legendFilter){
+          state.legendFilter = null;
+          if (state.syncLegendUI) state.syncLegendUI();
+          select(null);
+        }
+      } else if (ev.key === 'f' || ev.key === 'F' || ev.key === '0'){
+        fitView(true);
+      } else if (ev.key === '+' || ev.key === '='){
+        if (state.zoom) svg.transition().duration(200).call(state.zoom.scaleBy, 1.25);
+      } else if (ev.key === '-' || ev.key === '_'){
+        if (state.zoom) svg.transition().duration(200).call(state.zoom.scaleBy, 0.8);
+      }
     });
     const expSvg = el('g-export-svg');
     if (expSvg) expSvg.addEventListener('click', () => {
