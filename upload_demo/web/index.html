@@ -70,7 +70,9 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
 
 /* step2 */
 .rowline{display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px}
-.rowline .lbl{font-size:12.5px; color:var(--muted); min-width:56px}
+.rowline .lbl{font-size:12.5px; color:var(--muted); min-width:72px}
+.name-inp{font:13px inherit; padding:6px 10px; border:1px solid var(--line-2); border-radius:8px; background:#fff; color:var(--ink); width:260px; outline:none}
+.name-inp:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
 .seg{display:inline-flex; border:1px solid var(--line-2); border-radius:9px; overflow:hidden; background:#fff}
 .seg button{border:none; background:none; padding:6px 13px; font:12.5px inherit; color:#4d4840; cursor:pointer}
 .seg button + button{border-left:1px solid var(--line-2)}
@@ -153,6 +155,11 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
 <section class="sec hidden" id="step2">
   <div class="sec-head"><span class="sec-no">02</span><h2>确认解析结果</h2><span class="sec-sub">Inspect &amp; Run</span></div>
   <div class="card">
+    <div class="rowline">
+      <span class="lbl">数据集名称</span>
+      <input class="name-inp" id="ds-name" type="text" placeholder="用于报告标题与离线 HTML 文件名" autocomplete="off">
+      <span class="note">可自定义修改</span>
+    </div>
     <div class="rowline">
       <span class="lbl">任务类型</span>
       <div class="seg" id="task-seg">
@@ -325,6 +332,7 @@ function renderStep2(){
   box.classList.remove("hidden");
   const problems = INSPECT.problems || [];
   $("problems").textContent = problems.join(" ");
+  if ($("ds-name") && !$("ds-name").dataset.edited) $("ds-name").value = guessName();
   $("task-note").textContent = TASK === "auto"
     ? "自动判定：" + (INSPECT.task === "ea" ? "实体对齐" : INSPECT.task === "lp" ? "链路预测" : "未识别")
     : "已手动指定：" + (TASK === "ea" ? "实体对齐" : "链路预测");
@@ -362,6 +370,7 @@ function renderStep2(){
 
 /* ---------------- 交互 ---------------- */
 $("pick-files").onclick = () => $("f-files").click();
+if ($("ds-name")) $("ds-name").addEventListener("input", () => { $("ds-name").dataset.edited = $("ds-name").value.trim() ? "1" : ""; });
 $("pick-dir").onclick = () => $("f-dir").click();
 $("pick-zip").onclick = () => $("f-zip").click();
 $("f-files").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
@@ -430,11 +439,12 @@ $("run").onclick = async () => {
   btn.textContent = "分析中…（统计 / 社区 / 子图）";
   $("run-note").textContent = "数据量较大时需要几秒到十几秒，请不要关闭页面。";
   try {
+    const dsName = ($("ds-name") && $("ds-name").value.trim()) || guessName();
     const r = await post("/api/analyze", {
       files: payloadFiles(),
       mapping: ROLE_SEL,
       task: TASK === "auto" ? null : TASK,
-      dataset_name: guessName()
+      dataset_name: dsName
     });
     location.href = (r.task === "lp" ? "/lp.html" : "/ea.html") + "?id=" + encodeURIComponent(r.id);
   } catch (e){

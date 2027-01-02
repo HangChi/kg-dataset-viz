@@ -6,6 +6,8 @@
 
 改了模板后重新运行本脚本即可同步。
 """
+import html as _html
+import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +54,8 @@ try {
   document.getElementById('doc-chips').innerHTML = (m0.chips || []).map(c => '<span class="chip">' + c + '</span>').join('') + """ + CHIP_LINK + """;
   const __foot = document.getElementById('doc-foot');
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
+  const __exp = document.getElementById('nav-export');
+  if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
 }
 """
 
@@ -70,6 +74,7 @@ UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
+      <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
@@ -81,6 +86,7 @@ UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
+      <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
@@ -334,16 +340,7 @@ EA_EXPLORE_JS = """
 """
 
 
-def build_lp():
-    s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
-    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_LP)
-    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
-    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', LP_EXPLORE_HTML)
-    s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 知识图谱数据集可视化</title>")
-    s = rep(s, HEADER_OLD, HEADER_NEW)
-    s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
-            '<div class="eyebrow">Upload Dataset Explorer · 本地上传</div>')
-
+def _apply_lp_common(s):
     # 04 区整段替换为结构投影
     a = s.index("<!-- 04 嵌入 -->")
     b = s.index("<footer>", a)
@@ -374,15 +371,9 @@ def build_lp():
     new_foot = """<footer>
   <div id="foot-data"></div>
   <div><b>计算</b>：统计、Louvain 社区与结构投影（基于前 24 种关系画像与度数特征做 PCA）均由本机 Python 服务完成；全部渲染使用 d3 v7.9.2，离线可用。</div>
-  <div><b>说明</b>：子图是为可读性做过筛选的 2 跳邻域，并非全图的随机采样；全图统计以 01 / 02 节为准。本页是一次性分析结果，重新分析请回到上传页。</div>
+  <div><b>说明</b>：子图是为可读性做过筛选的 2 跳邻域，并非全图的随机采样；全图统计以 01 / 02 节为准。</div>
 </footer>"""
     s = s[:fa] + new_foot + s[fb:]
-
-    # 去掉内嵌 DATA，d3 改由本地服务提供
-    s = rep(s, "<script>const DATA = __DATA__;</script>\n", "")
-    s = rep(s, "<script>__D3__</script>", '<script src="/d3.min.js"></script>')
-    s = rep(s, '(function(){\n"use strict";\nconst B = DATA.base, S = DATA.scatter, M = DATA.metrics;',
-            FETCH_OPEN + 'const B = __res.base, S = __res.scatter;')
 
     # 划分条过滤 0 值
     s = rep(s, "el('split-bar').innerHTML = B.splits.map(s =>", "el('split-bar').innerHTML = B.splits.filter(s => s.n > 0).map(s =>")
@@ -397,26 +388,10 @@ def build_lp():
     s = rep(s, "t-SNE 只保留局部邻域结构，簇的形状与簇间距离不宜过度解读。",
             "PCA 只保留方差最大的前两个主成分，簇的形状与簇间距离不宜过度解读。")
     s = rep(s, "簇的形状与簇间距离不宜过度解读。`;", "簇的形状与簇间距离不宜过度解读。` + (S.note ? `<br><b>说明</b>：${S.note}` : '');")
-    s = rep(s, "\n})();\n</script>", LP_EXPLORE_JS + "\n})();\n</script>")
-
-    open(os.path.join(WEB, "lp.html"), "w", encoding="utf-8").write(s)
-    print("wrote", os.path.join(WEB, "lp.html"), len(s) // 1024, "KB")
+    return s
 
 
-def build_ea():
-    s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
-    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_EA)
-    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
-    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', EA_EXPLORE_HTML)
-    s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 实体对齐数据集可视化</title>")
-    s = rep(s, HEADER_OLD, HEADER_NEW)
-    s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
-            '<div class="eyebrow">Entity Alignment · Upload Explorer</div>')
-    s = rep(s, "<footer>\n  __FOOT__\n</footer>", '<footer id="doc-foot"></footer>')
-    s = rep(s, "<script>const DATA = __DATA__;</script>\n", "")
-    s = rep(s, "<script>__D3__</script>", '<script src="/d3.min.js"></script>')
-    s = rep(s, '(function(){\n"use strict";\nconst B = DATA;', FETCH_OPEN + "const B = __res.base;")
-
+def _apply_ea_common(s):
     # 属性三元组只在有值时显示
     s = rep(s, "el('st-tric').textContent = `左 ${fmt(m.rel_triples[0])} · 右 ${fmt(m.rel_triples[1])}（另有属性三元组 ${fmt(m.attr_triples[0] + m.attr_triples[1])}）`;",
             "el('st-tric').textContent = `左 ${fmt(m.rel_triples[0])} · 右 ${fmt(m.rel_triples[1])}` + ((m.attr_triples[0] + m.attr_triples[1]) ? `（另有属性三元组 ${fmt(m.attr_triples[0] + m.attr_triples[1])}）` : '');")
@@ -444,16 +419,99 @@ def build_ea():
             "    const hist = B.name_sim.hist, st = B.name_sim.stats;")
     s = rep(s, "Jaccard(转写名, 英文名)", "Jaccard(左图名, 右图名)")
     ca = s.index("  el('sim-cap').innerHTML = `把源实体的<b>转写名</b>")
-    cb = s.index("  // ---- 对齐对度数散点 ----", ca)
+    cb = s.index("  // ---- 结构同构度直方图 ----", ca)
     s = s[:ca] + "  el('sim-cap').innerHTML = B.name_sim.cap || '';\n  el('ex-sub').textContent = B.meta.ex_sub || '按度数挑选的对齐对';\n\n" + s[cb:]
 
     # 样例卡片副标题
     s = rep(s, '<span class="s">取自 test_links · 按度数选</span>', '<span class="s" id="ex-sub">按度数挑选的对齐对</span>')
     s = rep(s, '<span class="j">J ${r.j.toFixed(2)}</span>', '<span class="j">${B.name_sim.available ? \'J \' + r.j.toFixed(2) : \'—\'}</span>')
+    return s
+
+
+def build_lp():
+    s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
+    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_LP)
+    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
+    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', LP_EXPLORE_HTML)
+    s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 知识图谱数据集可视化</title>")
+    s = rep(s, HEADER_OLD, HEADER_NEW)
+    s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
+            '<div class="eyebrow">Upload Dataset Explorer · 本地上传</div>')
+    s = _apply_lp_common(s)
+
+    # 去掉内嵌 DATA，d3 改由本地服务提供
+    s = rep(s, "<script>const DATA = __DATA__;</script>\n", "")
+    s = rep(s, "<script>__D3__</script>", '<script src="/d3.min.js"></script>')
+    s = rep(s, '(function(){\n"use strict";\nconst B = DATA.base, S = DATA.scatter, M = DATA.metrics;',
+            FETCH_OPEN + 'const B = __res.base, S = __res.scatter;')
+    s = rep(s, "\n})();\n</script>", LP_EXPLORE_JS + "\n})();\n</script>")
+
+    open(os.path.join(WEB, "lp.html"), "w", encoding="utf-8").write(s)
+    print("wrote", os.path.join(WEB, "lp.html"), len(s) // 1024, "KB")
+
+
+def build_ea():
+    s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
+    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_EA)
+    s = rep(s, "</style>", EXPLORE_CSS + "</style>")
+    s = rep(s, '  <div class="card graph-card">\n    <div class="graph-toolbar">', EA_EXPLORE_HTML)
+    s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 实体对齐数据集可视化</title>")
+    s = rep(s, HEADER_OLD, HEADER_NEW)
+    s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
+            '<div class="eyebrow">Entity Alignment · Upload Explorer</div>')
+    s = rep(s, "<footer>\n  __FOOT__\n</footer>", '<footer id="doc-foot"></footer>')
+    s = rep(s, "<script>const DATA = __DATA__;</script>\n", "")
+    s = rep(s, "<script>__D3__</script>", '<script src="/d3.min.js"></script>')
+    s = rep(s, '(function(){\n"use strict";\nconst B = DATA;', FETCH_OPEN + "const B = __res.base;")
+    s = _apply_ea_common(s)
     s = rep(s, "\n})();\n</script>", EA_EXPLORE_JS + "\n})();\n</script>")
 
     open(os.path.join(WEB, "ea.html"), "w", encoding="utf-8").write(s)
     print("wrote", os.path.join(WEB, "ea.html"), len(s) // 1024, "KB")
+
+
+def export_offline_html(payload):
+    """把上传分析结果打包为 100% 自包含离线单文件 HTML（内嵌 d3 与数据，无任何外部依赖）。"""
+    d3 = open(os.path.join(ROOT, "vendor", "d3.min.js"), encoding="utf-8").read()
+    task = payload.get("task")
+    base = payload["base"]
+    m = base["meta"]
+    title = _html.escape(m.get("title") or m.get("dataset") or "知识图谱可视化")
+    lead = m.get("lead") or ""
+    chips_list = list(m.get("chips") or []) + ["离线导出单文件 · 零外部依赖"]
+    chips_html = "\n".join(f'    <span class="chip">{c}</span>' for c in chips_list)
+
+    if task == "lp":
+        s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
+        nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
+               f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "上传数据集"))} · 离线报告</span>'
+               f'<div class="nav-links"><a href="#sec-overview">01 总览</a><a href="#sec-structure">02 结构</a>'
+               f'<a href="#sec-graph">03 图谱</a><a href="#sec-embed">04 投影</a></div></div></nav>')
+        s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", nav)
+        s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
+                '<div class="eyebrow">Knowledge Graph Explorer · 离线导出</div>')
+        s = _apply_lp_common(s)
+        s = rep(s, 'const B = DATA.base, S = DATA.scatter, M = DATA.metrics;', 'const B = DATA.base, S = DATA.scatter;')
+        blob = json.dumps({"base": base, "scatter": payload["scatter"]}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+        return (s.replace("__TITLE__", title).replace("__H1__", title)
+                 .replace("__LEAD__", lead).replace("__CHIPS__", chips_html)
+                 .replace("__DATA__", blob).replace("__D3__", d3))
+
+    # EA
+    s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
+    nav = (f'<nav class="topnav" aria-label="页面导航"><div class="topnav-in">'
+           f'<span class="nav-back" style="cursor:default">{_html.escape(m.get("dataset", "实体对齐数据集"))} · 离线报告</span>'
+           f'<div class="nav-links"><a href="#sec-overview">01 总览</a><a href="#sec-structure">02 特征</a>'
+           f'<a href="#sec-graph">03 双图</a></div></div></nav>')
+    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", nav)
+    s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
+            '<div class="eyebrow">Entity Alignment · 离线导出</div>')
+    s = _apply_ea_common(s)
+    blob = json.dumps(base, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    foot = m.get("foot") or ""
+    return (s.replace("__TITLE__", title).replace("__H1__", title)
+             .replace("__LEAD__", lead).replace("__CHIPS__", chips_html)
+             .replace("__FOOT__", foot).replace("__DATA__", blob).replace("__D3__", d3))
 
 
 if __name__ == "__main__":

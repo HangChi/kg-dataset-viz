@@ -274,6 +274,7 @@ footer b{color:var(--muted); font-weight:500}
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
+      <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
 </nav>
@@ -387,6 +388,7 @@ footer b{color:var(--muted); font-weight:500}
         <select id="g-color"><option value="type">实体类型</option><option value="comm">Louvain 社区</option></select>
       </label>
       <button class="btn" id="g-reset">重置视图</button>
+      <button class="btn" id="g-export-svg" style="margin-left:0">导出 SVG</button>
     </div>
     <div class="graph-body">
       <div class="graph-stage">
@@ -424,7 +426,7 @@ footer b{color:var(--muted); font-weight:500}
 <footer>
   <div id="foot-data"></div>
   <div><b>计算</b>：统计、Louvain 社区与结构投影（基于前 24 种关系画像与度数特征做 PCA）均由本机 Python 服务完成；全部渲染使用 d3 v7.9.2，离线可用。</div>
-  <div><b>说明</b>：子图是为可读性做过筛选的 2 跳邻域，并非全图的随机采样；全图统计以 01 / 02 节为准。本页是一次性分析结果，重新分析请回到上传页。</div>
+  <div><b>说明</b>：子图是为可读性做过筛选的 2 跳邻域，并非全图的随机采样；全图统计以 01 / 02 节为准。</div>
 </footer>
 
 </div>
@@ -453,6 +455,8 @@ try {
   document.getElementById('doc-chips').innerHTML = (m0.chips || []).map(c => '<span class="chip">' + c + '</span>').join('') + '<a class="chip" href="/" style="text-decoration:none;border-style:dashed">← 上传另一个数据集</a>';
   const __foot = document.getElementById('doc-foot');
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
+  const __exp = document.getElementById('nav-export');
+  if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
 }
 const B = __res.base, S = __res.scatter;
 const fmt = d3.format(",");
@@ -1003,6 +1007,20 @@ function hideTip(){ tip.style('opacity', 0); }
       el('g-rel-filter').value = ''; state.relFilter = '';
       if (state.zoom) svg.transition().duration(500).call(state.zoom.transform, d3.zoomIdentity);
       select(null);
+    });
+    const expSvg = el('g-export-svg');
+    if (expSvg) expSvg.addEventListener('click', () => {
+      const clone = svg.node().cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+      style.textContent = 'svg{background:#fbf9f4;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.node circle{stroke:#fffdf8;stroke-width:1.6px}.node.dim{opacity:.13}.node text{paint-order:stroke;stroke:#fbf9f4;stroke-width:3px;stroke-linejoin:round;fill:#2b2823;font-size:10.5px;font-weight:500}.node text.lbl-dir{font-size:12px;font-weight:700;fill:#111}.link{stroke:#c3bbab;stroke-width:1.2px;stroke-opacity:.6}.link.multi{stroke-width:1.65px;stroke:#a59c89}.link.dim{stroke-opacity:.08}.link.hl{stroke:#b45309;stroke-opacity:.95;stroke-width:1.8px}.elink{stroke-width:1.4px;stroke-dasharray:5 4;stroke-opacity:.75}.elink.valid{stroke:#c98a3c}.elink.test{stroke:#4f8a5f}.elabel{font-size:8.6px;fill:#8a7a5c;paint-order:stroke;stroke:#fbf9f4;stroke-width:2.5px}.ring{fill:none;stroke:#1c1b19;stroke-width:1.6px}';
+      clone.insertBefore(style, clone.firstChild);
+      const blob = new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)], {type: 'image/svg+xml;charset=utf-8'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = ((B.meta && B.meta.dataset) || 'kg') + '-subgraph.svg';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
     });
     const search = el('g-search'), hit = el('g-hit');
     function matches(q){

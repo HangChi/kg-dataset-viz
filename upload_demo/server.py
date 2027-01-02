@@ -5,7 +5,7 @@
     python3 upload_demo/server.py            # 默认 http://127.0.0.1:8765
     PORT=9000 python3 upload_demo/server.py
 """
-import os, sys, json, time, uuid, threading, traceback, urllib.parse
+import os, re, sys, json, time, uuid, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +14,7 @@ WEB = os.path.join(HERE, "web")
 WEB_REAL = os.path.realpath(WEB)
 sys.path.insert(0, HERE)
 import analyzer as A  # noqa: E402
+import build_views as BV  # noqa: E402
 
 MAX_BODY = 200 * 1024 * 1024
 RESULTS = {}
@@ -135,6 +136,24 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "仅支持链路预测结果的路径查询"}, 404)
                 res = A.find_lp_paths(entry["index"], qget("src", ""), qget("dst", ""), max_hops=qget("max_hops", "4"))
                 return self.send_json(res)
+            if path.startswith("/api/export/"):
+                rid = path[len("/api/export/"):]
+                entry = get_entry(rid)
+                if entry is None:
+                    return self.send_json({"error": "结果已过期或不存在"}, 404)
+                html_doc = BV.export_offline_html(entry["payload"])
+                ds_name = entry["payload"]["base"]["meta"].get("dataset") or "kg-dataset"
+                ascii_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ds_name).strip("-") or "kg-dataset"
+                utf8_name = urllib.parse.quote(f"{ds_name}-kg-viz.html")
+                body = html_doc.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Disposition", f'attachment; filename="{ascii_slug}-kg-viz.html"; filename*=UTF-8\'\'{utf8_name}')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             # 其余静态文件
             safe = os.path.normpath(path.lstrip("/"))
             full = os.path.realpath(os.path.join(WEB_REAL, safe))
