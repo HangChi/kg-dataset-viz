@@ -33,11 +33,11 @@ REL_GLOSS = {
     "doctoralAdvisor": "学术导师", "doctoralStudent": "指导学生", "award": "奖项", "residence": "居住地",
     "hometown": "家乡", "education": "教育", "currentclub": "当前俱乐部", "managername": "主教练",
     "manageryears": "执教年份", "capacity": "容量", "chairman": "主席", "chairperson": "主席",
-    "mainorgan": "主办方", "associatedActs": "关联艺人", "associatedacts": "关联艺人", "genre": "流派",
+    "mainorgan": "主办方", "associatedActs": "关联艺人", "associatedacts": "关联艺人",
     "instrument": "乐器", "label": "唱片公司", "recordLabel": "唱片公司", "years": "年代",
-    "birthName": "本名", "height": "身高", "weight": "体重", "number": "号码", "formerband": "原乐队",
-    "yearsactive": "活跃年份", "spouse": "配偶", "child": "子女", "religion": "宗教",
-    "almaMater": "母校", "school": "学校", "sport": "运动", "league": "联赛", "formerteam": "前东家",
+    "birthName": "本名", "birthname": "本名", "height": "身高", "weight": "体重", "number": "号码",
+    "formerband": "原乐队", "yearsactive": "活跃年份", "yearsActive": "活跃年份", "child": "子女",
+    "school": "学校", "sport": "运动", "formerteam": "前东家",
     "birthYear": "出生年份", "deathYear": "逝世年份", "deathCause": "死因", "restingPlace": "安葬地",
     # 法语属性名（FR-EN）
     "ancienClub": "曾效力俱乐部", "anciensClubs": "曾效力俱乐部", "prédécesseur": "前任", "successeur": "继任",
@@ -46,8 +46,7 @@ REL_GLOSS = {
     "après": "之后", "avant": "之前", "université": "大学", "équipe": "球队", "originesStylistiques": "风格来源",
     "album": "专辑", "région": "地区", "auteur": "作者", "réalisation": "导演", "né": "出生", "mort": "逝世",
     # 日语侧常见属性
-    "after": "之后", "before": "之前", "associatedacts": "关联艺人", "associatedActs": "关联艺人",
-    "yearsactive": "活跃年份", "yearsActive": "活跃年份", "formerband": "原乐队", "birthname": "本名",
+    "after": "之后", "before": "之前",
 }
 
 def rd(p):
@@ -95,7 +94,7 @@ print("ents", len(ent1), len(ent2), "rels", len(rel1), len(rel2), "triples", len
 # ---------- 属性三元组 ----------
 ATTR_RE = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(.*?)\s*\.\s*$')
 
-def load_attrs(path):
+def load_attrs(path, key_map):
     attrs = collections.defaultdict(list)
     n = 0
     for l in rd(path):
@@ -104,7 +103,7 @@ def load_attrs(path):
             continue
         n += 1
         s = norm_uri(m.group(1))
-        eid = key1[s] if s in key1 else key2.get(s)
+        eid = key_map.get(s)
         if eid is None:
             continue
         prop = norm_uri(m.group(2)).rsplit("/", 1)[-1]
@@ -116,12 +115,12 @@ def load_attrs(path):
         attrs[eid].append((prop, val))
     return attrs, n
 
-at1, na1 = load_attrs(os.path.join(DS, "src", "att_triples_1"))
-at2, na2 = load_attrs(os.path.join(DS, "tgt", "att_triples_2"))
+at1, na1 = load_attrs(os.path.join(DS, "src", "att_triples_1"), key1)
+at2, na2 = load_attrs(os.path.join(DS, "tgt", "att_triples_2"), key2)
 print("attrs", na1, na2, "entities with attrs", len(at1), len(at2))
 
 # ---------- 描述 ----------
-def load_desc(path):
+def load_desc(path, key_map):
     try:
         d = pickle.load(open(path, "rb"))
     except Exception as e:
@@ -129,12 +128,12 @@ def load_desc(path):
     out = {}
     for k, v in d.items():
         kk = norm_uri(k)
-        eid = key1[kk] if kk in key1 else key2.get(kk)
+        eid = key_map.get(kk)
         if eid is not None:
             out[eid] = (v or "").strip().replace("\n", " ")
     return out
 
-desc1, desc2 = load_desc(os.path.join(DS, "src", "description1.pkl")), load_desc(os.path.join(DS, "tgt", "description2.pkl"))
+desc1, desc2 = load_desc(os.path.join(DS, "src", "description1.pkl"), key1), load_desc(os.path.join(DS, "tgt", "description2.pkl"), key2)
 
 # ---------- 对齐对 ----------
 pairs_by_split = {}
@@ -213,7 +212,7 @@ def ccdf(deg, ents):
 ccdf1, ccdf2 = ccdf(d1, ent1), ccdf(d2, ent2)
 
 # ---------- 关系频次 ----------
-def top_rels(triples, relmap, k=10):
+def top_rels(triples, relmap, k=8):
     c = collections.Counter(relmap.get(r, str(r)) for h, r, t in triples)
     out = []
     for name, n in c.most_common(k):
