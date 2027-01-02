@@ -183,7 +183,7 @@ with open(os.path.join(OUT, "scatter.json"), "w", encoding="utf-8") as f:
     json.dump(scatter, f, ensure_ascii=False)
 with open(os.path.join(OUT, "transe_metrics.json"), "w", encoding="utf-8") as f:
     json.dump({"metrics": metrics, "dim": D, "epochs": EPOCHS, "margin": MARGIN,
-               "neg": "uniform, 1 neg/triple, 50% head / 50% tail"},
+               "neg": "uniform, 1 neg/triple, tail corruption"},
               f, ensure_ascii=False)
 print("wrote scatter.json", os.path.getsize(os.path.join(OUT, "scatter.json")) // 1024, "KB")
 print("wrote emb.npz")

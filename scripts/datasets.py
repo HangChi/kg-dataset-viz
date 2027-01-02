@@ -2,11 +2,11 @@
 """各数据集的元信息、关系中文注释与子图种子。"""
 
 FB15K_GLOSS = {
-    "/award/award_nominee/award_nominations./award/award_nomination/award_nominee": "提名 · 被提名者",
+    "/award/award_nominee/award_nominations./award/award_nomination/award_nominee": "提名 · 共同提名者",
     "/film/film/release_date_s./film/film_regional_release_date/film_release_region": "上映地区",
     "/award/award_nominee/award_nominations./award/award_nomination/award": "提名 · 奖项",
     "/people/person/profession": "职业",
-    "/award/award_category/nominees./award/award_nomination/nominated_for": "提名 · 作品",
+    "/award/award_category/nominees./award/award_nomination/nominated_for": "奖项 · 提名作品",
     "/film/actor/film./film/performance/film": "演员 · 参演电影",
     "/film/film/genre": "电影 · 类型",
     "/award/award_winner/awards_won./award/award_honor/award_winner": "获奖 · 获得者",
@@ -18,7 +18,7 @@ FB15K_GLOSS = {
     "/people/person/nationality": "国籍",
     "/people/person/gender": "性别",
     "/common/topic/webpage./common/webpage/category": "网页 · 分类",
-    "/award/award_category/nominees./award/award_nomination/award_nominee": "提名 · 被提名者",
+    "/award/award_category/nominees./award/award_nomination/award_nominee": "奖项 · 被提名者",
     "/people/profession/people_with_this_profession": "职业 · 从业者",
     "/film/film/starring./film/performance/actor": "电影 · 主演",
     "/film/actor/film./film/performance/character": "演员 · 角色",
@@ -37,8 +37,8 @@ WN_GLOSS = {
     "_derivationally_related_form": "派生相关词", "_verb_group": "动词群",
     "_similar_to": "近义词", "_also_see": "参见",
     "_synset_domain_topic_of": "主题域", "_member_of_domain_topic": "主题域成员",
-    "_member_of_domain_region": "地区域", "_synset_domain_region_of": "地区域",
-    "_member_of_domain_usage": "用法域", "_synset_domain_usage_of": "用法域",
+    "_member_of_domain_region": "地区域成员", "_synset_domain_region_of": "所属地区域",
+    "_member_of_domain_usage": "用法域成员", "_synset_domain_usage_of": "所属用法域",
 }
 
 YAGO_GLOSS = {
@@ -64,7 +64,7 @@ DATASETS = {
         "deg_cap": "横轴是无向度 k，纵轴是「度数不小于 k 的实体占比」。曲线在双对数坐标下接近一条直线——典型的<b>重尾 / 无标度</b>形态：少数枢纽（国家、奖项、职业）撑起了大半边。",
         "rel_cap": "中文为语义注释（悬停可看 Freebase 原始路径）。头部关系高度集中在 <b>award</b>（提名/获奖）与 <b>film</b>（上映地区/参演）两大域。",
         "ent_cap": "排在前面的 <b>Official Website、Marriage、Male</b> 这类「属性型」枢纽并不携带太多领域信息，是 FB15k-237 里出了名的高频节点。",
-        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
+        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀头/尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
         "foot": "FB15k-237（Toutanova & Chen, 2015，CC BY 4.0）· 实体名映射 FB15k_mid2name · 统计基于全量 {tri} 条三元组，关系基数基于训练集。",
     },
     "FB15k": {
@@ -76,7 +76,7 @@ DATASETS = {
         "deg_cap": "双对数坐标下接近直线，典型的重尾分布：少数枢纽实体（国家、职业、奖项类型）撑起了大量边。",
         "rel_cap": "中文为语义注释（悬停可看 Freebase 原始路径）。FB15k 保留了双向关系（如「演员·参演电影」与「电影·主演」成对出现），这也是后来 FB15k-237 要删除它们的原因。",
         "ent_cap": "头部高度数实体多为「属性型」枢纽（国籍、性别、职业、获奖），它们度数极高但携带的领域信息有限。",
-        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀尾实体负采样，80 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
+        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀头/尾实体负采样，80 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
         "foot": "FB15k（Bordes et al., 2013）· 文本版取自 HuggingFace VLyb/FB15k，实体名映射 FB15k_mid2name · 统计基于全量 {tri} 条三元组，关系基数基于训练集。",
     },
     "WN18RR": {
@@ -88,7 +88,7 @@ DATASETS = {
         "deg_cap": "词义网络的度分布同样重尾：一个多义词（如 entity、thing）可以挂上大量上下位关系，是典型的枢纽。",
         "rel_cap": "中文为关系语义注释。WN18RR 以 <b>_hypernym</b>（上位词）和 <b>_derivationally_related_form</b>（派生词）为主，测试集删掉了训练集里每条边的逆关系，避免「背下反向边」就能拿高分。",
         "ent_cap": "度数最高的是最抽象的词义（entity、thing、act 这类上层概念），它们在上下位层级里连接了大量下位词。",
-        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个词义做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
+        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀头/尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个词义做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
         "foot": "WN18RR（Dettmers et al., 2018；原始 WN18 来自 Bordes et al., 2014）· 实体名用 NLTK WordNet 3.0 按 synset offset 还原 · 统计基于全量 {tri} 条三元组。",
     },
     "WN18": {
@@ -100,19 +100,19 @@ DATASETS = {
         "deg_cap": "双对数坐标下接近直线：少数高连通词义连接了大量上下位词与派生词。",
         "rel_cap": "中文为关系语义注释。WN18 把每条关系都同时存了正向与逆向（如 _hypernym / _hyponym），这一点在 WN18RR 中被修正。",
         "ent_cap": "度数最高的词义通常是最抽象的上层概念或高派生词（如 break、run 这类动词）。",
-        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个词义做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
+        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀头/尾实体负采样，120 epochs），再用过滤设置评测 valid 集；随后抽取约 1,200 个词义做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
         "foot": "WN18（Bordes et al., 2014）· 文本版取自 HuggingFace VLyb/WN18，实体名用 NLTK WordNet 3.0 按 synset offset 还原 · 统计基于全量 {tri} 条三元组。",
     },
     "YAGO3-10": {
         "dir": "YAGO3-10", "paper": "Mahdisoltani et al., 2015", "family": "YAGO",
-        "source": "YAGO 事实型知识库（人物 / 地点 / 机构）· 10 个最常见关系",
+        "source": "YAGO 事实型知识库（人物 / 地点 / 机构）· 实体至少含 10 种关系",
         "gloss": YAGO_GLOSS, "seed": "Christopher_Nolan", "seed_name": "Christopher Nolan",
         "epochs": 100, "dim": 100, "rel_note": "YAGO 关系（37 种）",
         "ent_note": "去重实体 · 名称为 YAGO 实体名（下划线转空格）",
         "deg_cap": "度分布重尾：少数国家、城市、俱乐部是巨型枢纽（例如 France、United States、Real Madrid），大量人物只挂在少数边上。",
         "rel_cap": "中文为关系语义注释。YAGO3-10 的关系高度集中：<b>isAffiliatedTo</b>（隶属/效力）与 <b>playsFor</b>（效力球队）合计占了近三分之二的三元组。",
         "ent_cap": "度数最高的是国家、联赛、城市、大俱乐部这类地理与组织枢纽——它们把大量人物实体连在一起。",
-        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀尾实体负采样，100 epochs），再用过滤设置评测 valid 集（抽样）；随后抽取约 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
+        "scatter_desc": "在训练集上训练 TransE（dim=100，margin=1，L2 距离，均匀头/尾实体负采样，100 epochs），再用过滤设置评测 valid 集（抽样）；随后抽取约 1,200 个实体做 t-SNE（perplexity=30）投影到二维。颜色为全图 Louvain 社区划分。",
         "foot": "YAGO3-10（Mahdisoltani et al., 2015）· 文本版取自 HuggingFace VLyb/YAGO3-10 · 统计基于全量 {tri} 条三元组，关系基数基于训练集。",
     },
 }

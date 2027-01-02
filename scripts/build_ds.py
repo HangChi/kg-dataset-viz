@@ -28,7 +28,7 @@ PAGES = {
         "slug": "yago310-kg-viz",
         "title": "YAGO3-10 知识图谱数据集可视化", "h1": "YAGO3-10 知识图谱数据集可视化",
         "lead": "YAGO 的事实型知识库：107.9 万条训练三元组、12.3 万个实体、37 种关系。关系高度集中——效力球队、隶属机构、位于、性别、出生地这几类就占了绝大多数，和 Freebase / WordNet 的形态很不一样。",
-        "chips": ["<b>YAGO3-10</b> · YAGO", "Mahdisoltani et al., 2015", "37 种关系 · 10 个最常见关系", "TransE dim=100 · 100 epochs"],
+        "chips": ["<b>YAGO3-10</b> · YAGO", "Mahdisoltani et al., 2015", "37 种关系 · 实体至少含 10 种关系", "TransE dim=100 · 100 epochs"],
     },
 }
 

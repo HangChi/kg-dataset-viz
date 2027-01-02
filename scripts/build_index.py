@@ -10,7 +10,7 @@ LP_ITEMS = [
     ("FB15k", "fb15k-kg-viz.html", "FB15k", "Freebase · 原始版", "TransE 原论文基准，保留成对逆向关系——数据泄漏的经典案例。"),
     ("WN18RR", "wn18rr-kg-viz.html", "WN18RR", "WordNet · 去泄漏版", "词义网络，删掉逆关系与大量正例重复；语义层级关系为主。"),
     ("WN18", "wn18-kg-viz.html", "WN18", "WordNet · 原始版", "词义网络原始基准，18 种关系正反成对，与 WN18RR 可对照看。"),
-    ("YAGO3-10", "yago310-kg-viz.html", "YAGO3-10", "YAGO · 事实型", "人物 / 地点 / 组织的大规模事实库，10 个最常见关系。"),
+    ("YAGO3-10", "yago310-kg-viz.html", "YAGO3-10", "YAGO · 事实型", "人物 / 地点 / 组织的大规模事实库，保留至少含 10 种关系的实体。"),
 ]
 EA_LANGS = [
     ("zh", "ZH-EN", "中文 ↔ 英文", "中文 DBpedia 与英文 DBpedia 的对齐子集，最常被引用的语言对。"),
