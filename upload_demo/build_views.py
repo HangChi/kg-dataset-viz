@@ -160,9 +160,32 @@ LP_EXPLORE_JS = """
 (function(){
   const rid = __id;
   const origGraph = B.graph;
+  let curGraph = origGraph;
   const msgEl = el('exp-msg');
   const restoreBtn = el('exp-restore');
   let curSeed = origGraph.seed;
+
+  // 导出离线 HTML 时携带当前探索子图（所见即所导）
+  const navExp = el('nav-export');
+  if (navExp){
+    navExp.addEventListener('click', async ev => {
+      if (curGraph === origGraph) return;
+      ev.preventDefault();
+      try {
+        const r = await fetch('/api/export/' + encodeURIComponent(rid), {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({graph: curGraph}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (B.meta.dataset || 'kg-dataset') + '-kg-viz.html';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      } catch (e){ location.href = navExp.href; }
+    });
+  }
 
   function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
 
@@ -216,6 +239,7 @@ LP_EXPLORE_JS = """
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       curSeed = eid;
+      curGraph = j.graph;
       window.__renderLPGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
       setMsg('已切换至 ' + (j.graph.seed_name || eid) + '（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
@@ -232,6 +256,7 @@ LP_EXPLORE_JS = """
       });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      curGraph = j.graph;
       window.__renderLPGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
       setMsg(j.added ? `已新展开 ${j.added} 个邻居` : '该节点的邻居已全部在视野内');
@@ -246,6 +271,7 @@ LP_EXPLORE_JS = """
   if (el('exp-max')) el('exp-max').addEventListener('change', () => { if (curSeed) loadSeed(curSeed); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
     curSeed = origGraph.seed;
+    curGraph = origGraph;
     if (el('exp-max')) el('exp-max').value = '62';
     window.__renderLPGraph(origGraph);
     restoreBtn.style.display = 'none';
@@ -266,6 +292,7 @@ LP_EXPLORE_JS = """
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       if (!j.found){ out.textContent = '4 跳以内未找到连通路径。'; return; }
+      curGraph = j.graph;
       window.__renderLPGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
       out.innerHTML = `找到 <b>${j.length}</b> 跳最短路径（展示前 ${j.paths.length} 条）：` + j.paths.map(p => {
@@ -297,9 +324,31 @@ EA_EXPLORE_JS = """
 (function(){
   const rid = __id;
   const origGraph = B.graph;
+  let curGraph = origGraph;
   const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
   let curSeedId = origGraph.seedA, curSide = 'A';
   function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
+
+  const navExp = el('nav-export');
+  if (navExp){
+    navExp.addEventListener('click', async ev => {
+      if (curGraph === origGraph) return;
+      ev.preventDefault();
+      try {
+        const r = await fetch('/api/export/' + encodeURIComponent(rid), {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({graph: curGraph}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (B.meta.dataset || 'ea-dataset') + '-kg-viz.html';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      } catch (e){ location.href = navExp.href; }
+    });
+  }
 
   async function loadEASeed(eid, side){
     if (!eid) return;
@@ -310,6 +359,7 @@ EA_EXPLORE_JS = """
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       curSeedId = eid; curSide = side || 'A';
+      curGraph = j.graph;
       window.__renderEAGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
       setMsg('已切换双图子图（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
@@ -347,6 +397,7 @@ EA_EXPLORE_JS = """
   if (el('exp-ea-max')) el('exp-ea-max').addEventListener('change', () => { if (curSeedId) loadEASeed(curSeedId, curSide); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
     curSeedId = origGraph.seedA; curSide = 'A';
+    curGraph = origGraph;
     if (el('exp-ea-max')) el('exp-ea-max').value = '18';
     window.__renderEAGraph(origGraph);
     restoreBtn.style.display = 'none';

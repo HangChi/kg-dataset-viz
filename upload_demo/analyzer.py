@@ -800,7 +800,11 @@ def _build_eval_csr(va_hrt, te_hrt, ne):
     )
 
 
-def analyze_lp(specs, dataset_name="上传的数据集"):
+def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
+    def _prog(pct, stage):
+        if progress_cb:
+            progress_cb(pct, stage)
+    _prog(12, "流式读取并编码三元组")
     e2i, i2e = {}, []
     r2i, i2r = {}, []
     bufs = {
@@ -861,6 +865,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         return (norm_uri(e) or e) if has_nt_lp else e
 
     # 度数 / 连通分量 / CCDF（全向量化）
+    _prog(38, f"向量化统计与诊断（{tri_total:,} 条三元组）")
     deg_arr = (np.bincount(ALL[:, 0], minlength=NE) + np.bincount(ALL[:, 2], minlength=NE)).astype(np.int32)
     comp_sizes = connected_components_sizes(ALL, NE)
     arr = compute_ccdf(deg_arr, max_points=400)
@@ -945,6 +950,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
     ]
 
     # ---------- 紧凑 CSR 索引（零百万级 Python 邻接字典） ----------
+    _prog(58, "构建紧凑 CSR 索引与抽取交互子图")
     out_ptr, out_dst, out_rel, in_ptr, in_dst, in_rel = build_csr(TR, NE)
     eval_ptr, eval_dst, eval_rel, eval_sp = _build_eval_csr(VA, TE, NE)
     del ALL, VA, TE
@@ -1067,6 +1073,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 
     # ---------- 全图 Louvain + 结构投影（向量化核心抽样 + CSR 特征构造） ----------
+    _prog(74, "全图 Louvain 社区发现与结构投影")
     train_deg = (
         (np.bincount(TR[:, 0], minlength=NE) + np.bincount(TR[:, 2], minlength=NE)).astype(np.int32)
         if len(TR) else np.zeros(NE, dtype=np.int32)
@@ -1247,6 +1254,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names_list[seed_u],
                   "desc": graph_desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": comm_sizes},
     }
+    _prog(96, "组装分析报告与全图探索索引")
     graph_index = {
         "task": "lp",
         "n_triples": tri_total,
@@ -1649,7 +1657,11 @@ def _build_ea_subgraph_csr(
             "seedA": i2e1[sa], "seedB": i2e2[sb], "n_align_total": n_align_total}
 
 
-def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
+def analyze_ea(specs, dataset_name="上传的实体对齐数据集", progress_cb=None):
+    def _prog(pct, stage):
+        if progress_cb:
+            progress_cb(pct, stage)
+    _prog(12, "流式读取左右图实体、关系与三元组")
     S = {"A": _new_side(), "B": _new_side()}
     pairs_unlabeled = False
     trans = {}
@@ -1766,6 +1778,7 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
             pair_split_a[p_arr[:, 0]] = sp_code
 
     # 度数（向量化）
+    _prog(48, f"计算双图度分布、结构同构度与名称相似度（{len(ALL_P):,} 对）")
     d1 = (np.bincount(TR1[:, 0], minlength=NE1) + np.bincount(TR1[:, 2], minlength=NE1)).astype(np.int32)
     d2 = (np.bincount(TR2[:, 0], minlength=NE2) + np.bincount(TR2[:, 2], minlength=NE2)).astype(np.int32)
 
@@ -1859,6 +1872,7 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     ]
 
     # ---------- 双图 CSR & 初始双图子图 ----------
+    _prog(80, "构建双图 CSR 索引与对齐子图")
     out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel = build_csr(TR1, NE1)
     out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel = build_csr(TR2, NE2)
     n_tr1, n_tr2 = len(TR1), len(TR2)
@@ -1993,7 +2007,9 @@ def _load_trans(spec):
 # ------------------------------------------------------------------
 # 入口
 # ------------------------------------------------------------------
-def analyze(files, mapping=None, task=None, dataset_name=None):
+def analyze(files, mapping=None, task=None, dataset_name=None, progress_cb=None):
+    if progress_cb:
+        progress_cb(5, "嗅探文件格式与任务角色")
     expanded = expand_files(files)
     ins, layouts = _inspect_expanded(expanded)
     specs = _build_specs(expanded, ins, layouts, mapping or {})
@@ -2002,11 +2018,15 @@ def analyze(files, mapping=None, task=None, dataset_name=None):
         raise AnalyzeError("无法判定任务类型：没有读到三元组文件。")
     name = dataset_name or "上传的数据集"
     if task == "lp":
-        res = analyze_lp(specs, name)
+        res = analyze_lp(specs, name, progress_cb=progress_cb)
         res["task"] = "lp"
+        if progress_cb:
+            progress_cb(100, "分析完成")
         return res
-    res, ea_idx = analyze_ea(specs, name)
+    res, ea_idx = analyze_ea(specs, name, progress_cb=progress_cb)
     res["__task"] = "ea"
+    if progress_cb:
+        progress_cb(100, "分析完成")
     return {"task": "ea", "base": res, "_index": ea_idx}
 
 

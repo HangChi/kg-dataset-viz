@@ -981,9 +981,31 @@ function hideTip(){ tip.style('opacity', 0); }
 (function(){
   const rid = __id;
   const origGraph = B.graph;
+  let curGraph = origGraph;
   const inp = el('exp-ea-seed'), drop = el('exp-ea-drop'), msgEl = el('exp-ea-msg'), restoreBtn = el('exp-ea-restore');
   let curSeedId = origGraph.seedA, curSide = 'A';
   function setMsg(t){ if (msgEl) msgEl.textContent = t || ''; }
+
+  const navExp = el('nav-export');
+  if (navExp){
+    navExp.addEventListener('click', async ev => {
+      if (curGraph === origGraph) return;
+      ev.preventDefault();
+      try {
+        const r = await fetch('/api/export/' + encodeURIComponent(rid), {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({graph: curGraph}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (B.meta.dataset || 'ea-dataset') + '-kg-viz.html';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      } catch (e){ location.href = navExp.href; }
+    });
+  }
 
   async function loadEASeed(eid, side){
     if (!eid) return;
@@ -994,6 +1016,7 @@ function hideTip(){ tip.style('opacity', 0); }
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       curSeedId = eid; curSide = side || 'A';
+      curGraph = j.graph;
       window.__renderEAGraph(j.graph);
       if (restoreBtn) restoreBtn.style.display = '';
       setMsg('已切换双图子图（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
@@ -1031,6 +1054,7 @@ function hideTip(){ tip.style('opacity', 0); }
   if (el('exp-ea-max')) el('exp-ea-max').addEventListener('change', () => { if (curSeedId) loadEASeed(curSeedId, curSide); });
   if (restoreBtn) restoreBtn.addEventListener('click', () => {
     curSeedId = origGraph.seedA; curSide = 'A';
+    curGraph = origGraph;
     if (el('exp-ea-max')) el('exp-ea-max').value = '18';
     window.__renderEAGraph(origGraph);
     restoreBtn.style.display = 'none';

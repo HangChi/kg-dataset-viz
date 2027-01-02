@@ -21,12 +21,18 @@ MAX_UPLOAD_FILE = 512 * 1024 * 1024     # 流式上传单文件上限（512MB）
 MAX_SESSION_BYTES = 1536 * 1024 * 1024  # 单会话解压后总量上限（1.5GB）
 MAX_SESSION_FILES = 120
 MAX_SESSIONS = 6
+SESSION_TTL_SEC = 1800                  # 空闲上传会话 30 分钟自动回收
 STREAM_CHUNK = 1024 * 1024              # 1MB 流式分块
 
 RESULTS = {}
 ORDER = []
 MAX_RESULTS = 8
 MAX_INDEX_TRIPLES = 10_000_000          # 内存中保留索引的总三元组预算（防连续百万级分析 OOM）
+
+JOBS = {}
+JOB_ORDER = []
+MAX_JOBS = 20
+ANALYZE_SEM = threading.Semaphore(2)    # 最多 2 个重型分析并发，避免峰值内存翻倍
 
 SESSIONS = {}
 SESSION_ORDER = []
@@ -75,7 +81,35 @@ def _is_junk_member(name):
     )
 
 
+def _sweep_expired_sessions(ttl_sec=SESSION_TTL_SEC):
+    now = time.time()
+    evicted = []
+    with LOCK:
+        expired = [sid for sid, s in SESSIONS.items() if now - s.get("ts", now) > ttl_sec]
+        for sid in expired:
+            old_s = SESSIONS.pop(sid, None)
+            if sid in SESSION_ORDER:
+                SESSION_ORDER.remove(sid)
+            if old_s:
+                evicted.append(old_s["dir"])
+    for d in evicted:
+        _cleanup_dir(d)
+
+
+def _start_ttl_reaper():
+    def _loop():
+        while True:
+            time.sleep(60)
+            try:
+                _sweep_expired_sessions()
+            except Exception:
+                pass
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+
+
 def _get_or_create_session(sid):
+    _sweep_expired_sessions()
     evicted = []
     with LOCK:
         if sid and _SID_RE.match(sid) and sid in SESSIONS:
@@ -169,6 +203,69 @@ def store_result(payload):
 def get_entry(rid):
     with LOCK:
         return RESULTS.get(rid)
+
+
+def _create_job():
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "status": "queued", "pct": 0, "stage": "排队等待分析", "ts": time.time()}
+    with LOCK:
+        JOBS[jid] = job
+        JOB_ORDER.append(jid)
+        while len(JOB_ORDER) > MAX_JOBS:
+            old = JOB_ORDER.pop(0)
+            JOBS.pop(old, None)
+    return job
+
+
+def _get_job(jid):
+    with LOCK:
+        j = JOBS.get(jid)
+        return dict(j) if j else None
+
+
+def _run_async_job(job, files, mapping, task, name):
+    def cb(pct, stage):
+        with LOCK:
+            job["pct"] = int(pct)
+            job["stage"] = stage
+    try:
+        with ANALYZE_SEM:
+            with LOCK:
+                job["status"] = "running"
+                job["pct"] = 3
+                job["stage"] = "准备解析上传文件"
+            t0 = time.time()
+            payload = A.analyze(files, mapping, task, name, progress_cb=cb)
+            rid = store_result(payload)
+            with LOCK:
+                job["status"] = "done"
+                job["pct"] = 100
+                job["stage"] = "分析完成"
+                job["result_id"] = rid
+                job["task"] = payload["task"]
+                job["elapsed"] = round(time.time() - t0, 1)
+    except A.AnalyzeError as e:
+        with LOCK:
+            job["status"] = "error"
+            job["error"] = str(e)
+    except Exception as e:
+        traceback.print_exc()
+        with LOCK:
+            job["status"] = "error"
+            job["error"] = f"分析失败：{e}"
+
+
+def _build_export_response(entry, override_graph=None):
+    payload = entry["payload"]
+    if isinstance(override_graph, dict) and isinstance(override_graph.get("nodes"), list) and isinstance(override_graph.get("links"), list):
+        base_copy = dict(payload["base"])
+        base_copy["graph"] = override_graph
+        payload = dict(payload, base=base_copy)
+    html_doc = BV.export_offline_html(payload)
+    ds_name = payload["base"]["meta"].get("dataset") or "kg-dataset"
+    ascii_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ds_name).strip("-") or "kg-dataset"
+    utf8_name = urllib.parse.quote(f"{ds_name}-kg-viz.html")
+    return html_doc.encode("utf-8"), ascii_slug, utf8_name
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -390,16 +487,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "仅支持链路预测结果的路径查询"}, 404)
                 res = A.find_lp_paths(entry["index"], qget("src", ""), qget("dst", ""), max_hops=qget("max_hops", "4"))
                 return self.send_json(res)
+            if path.startswith("/api/job/"):
+                jid = path[len("/api/job/"):]
+                job = _get_job(jid)
+                if job is None:
+                    return self.send_json({"error": "分析任务不存在或已过期"}, 404)
+                return self.send_json(job)
             if path.startswith("/api/export/"):
                 rid = path[len("/api/export/"):]
                 entry = get_entry(rid)
                 if entry is None:
                     return self.send_json({"error": "结果已过期或不存在"}, 404)
-                html_doc = BV.export_offline_html(entry["payload"])
-                ds_name = entry["payload"]["base"]["meta"].get("dataset") or "kg-dataset"
-                ascii_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ds_name).strip("-") or "kg-dataset"
-                utf8_name = urllib.parse.quote(f"{ds_name}-kg-viz.html")
-                body = html_doc.encode("utf-8")
+                body, ascii_slug, utf8_name = _build_export_response(entry)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -491,9 +590,38 @@ class Handler(BaseHTTPRequestHandler):
                 task = req.get("task")
                 name = (req.get("dataset_name") or "").strip() or None
                 t0 = time.time()
-                payload = A.analyze(files, req.get("mapping") or {}, task, name)
+                with ANALYZE_SEM:
+                    payload = A.analyze(files, req.get("mapping") or {}, task, name)
                 rid = store_result(payload)
                 return self.send_json({"id": rid, "task": payload["task"], "elapsed": round(time.time() - t0, 1)})
+
+            if path == "/api/analyze_async":
+                req = self.read_json()
+                sid = req.get("session")
+                files = _session_disk_specs(sid) if sid else (req.get("files") or [])
+                if not files:
+                    raise A.AnalyzeError("没有收到文件。")
+                task = req.get("task")
+                name = (req.get("dataset_name") or "").strip() or None
+                job = _create_job()
+                threading.Thread(target=_run_async_job, args=(job, files, req.get("mapping") or {}, task, name), daemon=True).start()
+                return self.send_json({"job_id": job["id"]})
+
+            if path.startswith("/api/export/"):
+                rid = path[len("/api/export/"):]
+                entry = get_entry(rid)
+                if entry is None:
+                    return self.send_json({"error": "结果已过期或不存在"}, 404)
+                req = self.read_json()
+                body, ascii_slug, utf8_name = _build_export_response(entry, override_graph=req.get("graph"))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Disposition", f'attachment; filename="{ascii_slug}-kg-viz.html"; filename*=UTF-8\'\'{utf8_name}')
+                self.end_headers()
+                self.wfile.write(body)
+                return
 
             if path == "/api/example":
                 req = self.read_json()
@@ -523,6 +651,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "127.0.0.1")
+    _start_ttl_reaper()
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
     print(f"上传可视化 demo 已启动： http://{host}:{port}")
