@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WEB = os.path.join(HERE, "web")
+WEB_REAL = os.path.realpath(WEB)
 sys.path.insert(0, HERE)
 import analyzer as A  # noqa: E402
 
@@ -101,8 +102,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(payload)
             # 其余静态文件
             safe = os.path.normpath(path.lstrip("/"))
-            full = os.path.join(WEB, safe)
-            if full.startswith(WEB) and os.path.isfile(full):
+            full = os.path.realpath(os.path.join(WEB_REAL, safe))
+            try:
+                in_web = os.path.commonpath([full, WEB_REAL]) == WEB_REAL
+            except ValueError:
+                in_web = False
+            if in_web and os.path.isfile(full):
                 return self.send_file(full)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
