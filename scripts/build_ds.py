@@ -6,6 +6,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
 
 PAGES = {
+    "FB15k-237": {
+        "slug": "fb15k237-kg-viz",
+        "title": "FB15k-237 知识图谱数据集可视化", "h1": "FB15k-237 知识图谱数据集可视化",
+        "lead": "把 31 万条三元组拆开看：先看整张图的结构画像（关系频次、度分布、关系基数、数据质量与泄漏诊断），再走进 Christopher Nolan 电影子图，最后用 TransE 嵌入的二维投影检验「结构相似的实体是否真的聚在一起」。",
+        "chips": ["<b>FB15k-237</b> · Freebase 子集", "Toutanova & Chen, 2015", "237 种关系 · 已去除逆向泄漏", "TransE dim=100 · 120 epochs"],
+    },
     "FB15k": {
         "slug": "fb15k-kg-viz",
         "title": "FB15k 知识图谱数据集可视化", "h1": "FB15k 知识图谱数据集可视化",

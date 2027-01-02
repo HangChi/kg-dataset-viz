@@ -59,7 +59,7 @@ DATASETS = {
         "dir": "FB15k-237", "paper": "Toutanova & Chen, 2015", "family": "Freebase",
         "source": "Freebase 子集 · Toutanova & Chen (2015)，去除了逆向关系泄漏",
         "gloss": FB15K_GLOSS, "seed": "/m/0184dt", "seed_name": "Christopher Nolan",
-        "epochs": 120, "dim": 100, "rel_note": "Freebase 复合关系路径",
+        "epochs": 120, "dim": 100, "special": "nolan", "rel_note": "Freebase 复合关系路径",
         "ent_note": "去重头尾实体 · 全部映射到可读名称",
         "deg_cap": "横轴是无向度 k，纵轴是「度数不小于 k 的实体占比」。曲线在双对数坐标下接近一条直线——典型的<b>重尾 / 无标度</b>形态：少数枢纽（国家、奖项、职业）撑起了大半边。",
         "rel_cap": "中文为语义注释（悬停可看 Freebase 原始路径）。头部关系高度集中在 <b>award</b>（提名/获奖）与 <b>film</b>（上映地区/参演）两大域。",

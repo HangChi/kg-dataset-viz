@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
 
 LP_ITEMS = [
-    ("FB15k-237", "fb15k237-kg-viz.html", "out", "Freebase · 去泄漏版", "关系去掉逆向边后的 Freebase 基准，最常用的链路预测入门数据集。"),
+    ("FB15k-237", "fb15k237-kg-viz.html", "FB15k-237", "Freebase · 去泄漏版", "关系去掉逆向边后的 Freebase 基准，最常用的链路预测入门数据集。"),
     ("FB15k", "fb15k-kg-viz.html", "FB15k", "Freebase · 原始版", "TransE 原论文基准，保留成对逆向关系——数据泄漏的经典案例。"),
     ("WN18RR", "wn18rr-kg-viz.html", "WN18RR", "WordNet · 去泄漏版", "词义网络，删掉逆关系与大量正例重复；语义层级关系为主。"),
     ("WN18", "wn18-kg-viz.html", "WN18", "WordNet · 原始版", "词义网络原始基准，18 种关系正反成对，与 WN18RR 可对照看。"),

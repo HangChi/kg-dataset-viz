@@ -27,7 +27,18 @@ def load(split):
 
 train, valid, test = load("train"), load("valid"), load("test")
 all_triples = train + valid + test
-names = json.load(open(os.path.join(DS, "names.json"), encoding="utf-8"))
+names_path = os.path.join(DS, "names.json")
+if os.path.exists(names_path):
+    names = json.load(open(names_path, encoding="utf-8"))
+elif CFG["family"] == "Freebase" and os.path.exists(os.path.join(DATA, "FB15k_mid2name.txt")):
+    names = {}
+    with open(os.path.join(DATA, "FB15k_mid2name.txt"), encoding="utf-8") as f:
+        for l in f:
+            p = l.rstrip("\n").split("\t")
+            if len(p) >= 2:
+                names[p[0]] = p[1].replace("_", " ").strip()
+else:
+    names = {}
 defs_path = os.path.join(DS, "defs.json")
 defs = json.load(open(defs_path, encoding="utf-8")) if os.path.exists(defs_path) else {}
 
