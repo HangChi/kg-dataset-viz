@@ -192,13 +192,15 @@ const ROLE_LABELS = {
   ea_ent_right: "实体对齐 · 右图实体名映射",
   ea_rel_left: "实体对齐 · 左图关系名映射",
   ea_rel_right: "实体对齐 · 右图关系名映射",
+  ea_attr_left: "实体对齐 · 左图属性三元组",
+  ea_attr_right: "实体对齐 · 右图属性三元组",
   ea_trans_left: "实体对齐 · 左图译名",
   names: "实体名称映射",
   ignore: "忽略此文件"
 };
 const ROLES_LP = ["lp_train", "lp_valid", "lp_test", "lp_triples", "names", "ignore"];
 const ROLES_EA = ["ea_left", "ea_right", "ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test",
-  "ea_ent_left", "ea_ent_right", "ea_rel_left", "ea_rel_right", "ea_trans_left", "names", "ignore"];
+  "ea_ent_left", "ea_ent_right", "ea_rel_left", "ea_rel_right", "ea_attr_left", "ea_attr_right", "ea_trans_left", "names", "ignore"];
 
 let FILES = [];          // {name, size, text? | b64?, zip?}
 let INSPECT = null;

@@ -115,9 +115,10 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .node.dim{opacity:.12}
 .node text{pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:3px; stroke-linejoin:round; fill:#2b2823; font-size:10.5px; font-weight:500}
 .node text.seed{font-size:12.5px; font-weight:700; fill:#111}
-.link{stroke:#c3bbab; stroke-width:1.15px; stroke-opacity:.55; transition:opacity .18s, stroke .18s}
+.link{stroke:#c3bbab; stroke-width:1.2px; stroke-opacity:.6; transition:opacity .18s, stroke .18s; cursor:pointer}
 .link.dim{stroke-opacity:.07}
-.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.7px}
+.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.8px}
+.link.multi{stroke-width:1.65px; stroke:#a59c89}
 .elabel{font-size:8.6px; fill:#8a7a5c; pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:2.5px; stroke-linejoin:round}
 .alink{fill:none; stroke:#0f766e; stroke-width:1.3px; stroke-opacity:.5; stroke-dasharray:5 4; transition:opacity .18s, stroke-width .15s}
 .alink.main{stroke-width:2.3px; stroke-opacity:.9; stroke-dasharray:none}
@@ -251,28 +252,34 @@ footer b{color:var(--muted); font-weight:500}
 
   <div class="grid-2">
     <div class="card">
-      <div class="card-head"><span class="t">度分布对比 · 双对数 CCDF</span><span class="s">P(deg ≥ k)</span></div>
-      <div id="chart-deg"></div>
-      <div class="cap" id="deg-cap"></div>
-    </div>
-    <div class="card">
       <div class="card-head"><span class="t">对齐对的名称相似度</span><span class="s">Jaccard · 左图名 vs 右图名</span></div>
       <div id="chart-sim"></div>
       <div class="cap" id="sim-cap"></div>
+    </div>
+    <div class="card" id="card-struct">
+      <div class="card-head"><span class="t">结构同构度 · 邻居对齐重叠率</span><span class="s">1 跳已对齐邻居 Jaccard</span></div>
+      <div id="chart-struct"></div>
+      <div class="cap" id="struct-cap"></div>
     </div>
   </div>
 
   <div class="grid-2">
     <div class="card">
+      <div class="card-head"><span class="t">度分布对比 · 双对数 CCDF</span><span class="s">P(deg ≥ k)</span></div>
+      <div id="chart-deg"></div>
+      <div class="cap" id="deg-cap"></div>
+    </div>
+    <div class="card">
       <div class="card-head"><span class="t">对齐实体在两图中的度数</span><span class="s">对数坐标 · 700 组抽样</span></div>
       <div id="chart-dscatter"></div>
       <div class="cap">横轴是左图度数、纵轴是右图度数（都是关系三元组的无向度，最小记 1）。点越靠右上，说明这对对齐实体在两侧都是高连接枢纽；若大量点贴近对角线，则两侧度数高度一致。悬停可看具体对齐对。</div>
     </div>
-    <div class="card">
-      <div class="card-head"><span class="t">对齐对样例</span><span class="s" id="ex-sub">按度数挑选的对齐对</span></div>
-      <ul class="exlist" id="ex-list"></ul>
-      <div class="cap">左列为源语言名，右列为英文名，最右是转写名与英文名的词元 Jaccard 分数——越接近 1 说明只靠字面就能匹配，越接近 0 则必须依赖结构或属性信息。</div>
-    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="card-head"><span class="t">对齐对样例</span><span class="s" id="ex-sub">按度数挑选的对齐对</span></div>
+    <ul class="exlist" id="ex-list" style="display:grid;grid-template-columns:1fr 1fr;gap:0 28px"></ul>
+    <div class="cap">左列为源语言名，右列为英文名，最右是转写名与英文名的词元 Jaccard 分数——越接近 1 说明只靠字面就能匹配，越接近 0 则必须依赖结构或属性信息。</div>
   </div>
 </section>
 
@@ -283,7 +290,8 @@ footer b{color:var(--muted); font-weight:500}
 
   <div class="card graph-card">
     <div class="graph-toolbar">
-      <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索两侧实体名…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
+      <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索两侧实体名（回车循环）…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
+      <label class="chk"><input type="checkbox" id="g-show-all"> 全部姓名</label>
       <label class="chk"><input type="checkbox" id="g-show-rel"> 关系标签</label>
       <button class="btn" id="g-reset">重置视图</button>
     </div>
@@ -369,6 +377,7 @@ function hideTip(){ tip.style('opacity', 0); }
       <tr><td>属性三元组（字面量）</td><td><b>${fmt(m.attr_triples[0])}</b></td><td><b>${fmt(m.attr_triples[1])}</b></td></tr>
       <tr><td>关系种类</td><td><b>${fmt(m.relations[0])}</b></td><td><b>${fmt(m.relations[1])}</b></td></tr>
       <tr><td>平均度 / 中位度</td><td><b>${m.avg_degree[0]} / ${m.median_degree[0]}</b></td><td><b>${m.avg_degree[1]} / ${m.median_degree[1]}</b></td></tr>
+      ${m.aligned_avg_deg ? `<tr><td>已对齐 / 未对齐平均度</td><td><b>${m.aligned_avg_deg[0]} / ${m.unaligned_avg_deg[0]}</b></td><td><b>${m.aligned_avg_deg[1]} / ${m.unaligned_avg_deg[1]}</b></td></tr>` : ''}
       <tr><td>最大度</td><td><b>${fmt(m.max_degree[0])}</b></td><td><b>${fmt(m.max_degree[1])}</b></td></tr>
     </tbody>`;
 
@@ -519,23 +528,20 @@ function hideTip(){ tip.style('opacity', 0); }
 
 /* ================= 03 dual graph ================= */
 (function(){
-  const G = B.graph;
   const W = 1220, H = 680, MID = W / 2;
   const CA = '#1d4ed8', CB = '#c2410c';
-  const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i, x: (d.s === 'A' ? 300 : 920) + (Math.random() - .5) * 80, y: H / 2 + (Math.random() - .5) * 120}));
-  const links = G.links.map(l => ({r: l.r, full: l.full, source: nodes[l.s], target: nodes[l.t]}));
-  const aligns = G.align.map(a => ({a: nodes[a.a], b: nodes[a.b], main: a.main, split: a.split}));
-  el('graph-desc').innerHTML = G.desc;
-
   const svg = d3.select('#kg');
-  const root = svg.append('g');
-  const zoom = d3.zoom().scaleExtent([0.5, 4]).on('zoom', ev => root.attr('transform', ev.transform));
-  svg.call(zoom).on('dblclick.zoom', null);
+  const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
+  let curSim = null, toolbarBound = false;
+  let state = {
+    G: null, nodes: [], links: [], aligns: [],
+    hovered: null, selected: null, showRel: false, showAll: false,
+    searchMatches: [], matchIdx: 0,
+    nodeSel: null, linkSel: null, alignSel: null, edgeLabels: null, labSel: null, ring: null, zoom: null,
+    onDetailExtra: null,
+  };
 
   const rad = d => d.r || (4.5 + Math.sqrt(d.d) * 1.4);
-  const coreLabel = d => d.lbl && (nodes.length > 32 || d.r >= 13 || d.d >= 5);
-  const dist = l => 74;
-  const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
   function estW(s){ let w = 0; for (const ch of s) w += CJK_RE.test(ch) ? 10.5 : 6.0; return w; }
   function labText(d){
     if (d.r >= 13) return d.n;
@@ -544,144 +550,80 @@ function hideTip(){ tip.style('opacity', 0); }
     for (const ch of d.n){ if (estW(out + ch) > 102) break; out += ch; }
     return out + '…';
   }
-
-  function bounds(pad){
-    let ns;
-    function f(){
-      for (const d of ns){
-        const r = rad(d) + pad;
-        if (d.s === 'A'){
-          if (d.x < r) d.x += (r - d.x) * 0.5;
-          else if (d.x > MID - 26) d.x += (MID - 26 - d.x) * 0.5;
-        } else {
-          if (d.x < MID + 26) d.x += (MID + 26 - d.x) * 0.5;
-          else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
-        }
-        if (d.y < r) d.y += (r - d.y) * 0.5;
-        else if (d.y > H - r) d.y += (H - r - d.y) * 0.5;
-      }
-    }
-    f.initialize = n => { ns = n; };
-    return f;
-  }
-
-  const sparse = nodes.length <= 32;
-  const sim = d3.forceSimulation(nodes)
-    .force('link', d3.forceLink(links).distance(sparse ? 96 : 80).strength(sparse ? 0.3 : 0.4))
-    .force('charge', d3.forceManyBody().strength(d => (sparse ? -520 : -330) - d.d * (sparse ? 70 : 44)).distanceMax(900))
-    .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 14, coreLabel(d) ? Math.min(66, estW(labText(d)) / 2 + 8) : 16)).strength(1))
-    .force('x', d3.forceX(d => d.s === 'A' ? 300 : 920).strength(sparse ? 0.055 : 0.085))
-    .force('y', d3.forceY(H / 2).strength(sparse ? 0.11 : 0.075))
-    .force('bounds', bounds(sparse ? 60 : 48));
-
-  // 中线
-  root.append('line').attr('class', 'midline').attr('x1', MID).attr('x2', MID).attr('y1', 18).attr('y2', H - 18);
-
-  // 对齐链接（曲线）
-  const alignSel = root.append('g').selectAll('path').data(aligns).join('path')
-    .attr('class', d => 'alink' + (d.main ? ' main' : ''));
-
-  const linkSel = root.append('g').selectAll('line').data(links).join('line').attr('class', 'link');
-  const edgeLabels = root.append('g').selectAll('text').data(links).join('text').attr('class', 'elabel').style('display', 'none').text(d => d.r);
-
-  const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
-    .attr('class', d => 'node' + (d.al !== undefined ? ' aligned' : ''))
-    .style('cursor', 'pointer')
-    .call(d3.drag()
-      .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
-      .on('drag', (ev, d) => {
-        d.fx = ev.x; d.fy = ev.y;
-        if (d.s === 'A' && d.fx > MID - 26) d.fx = MID - 26;
-        if (d.s === 'B' && d.fx < MID + 26) d.fx = MID + 26;
-      })
-      .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
-
-  nodeSel.append('circle')
-    .attr('r', rad)
-    .attr('fill', d => d.s === 'A' ? CA : CB);
-
-  const labSel = nodeSel.append('text')
-    .attr('text-anchor', 'middle')
-    .attr('class', d => d.lbl && d.d >= 6 ? 'seed' : '')
-    .attr('dy', d => rad(d) + 12)
-    .text(labText);
-
-  const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
-
-  let hovered = null, selected = null, showRel = false;
-
-  sim.on('tick', ticked);
-  function ticked(){
-    linkSel.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
-    edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
-    alignSel.attr('d', d => {
-      const x1 = d.a.x, y1 = d.a.y, x2 = d.b.x, y2 = d.b.y;
-      const dx = (x2 - x1) * 0.5;
-      return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
-    });
-    nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
-    const f = hovered || selected;
-    if (f) ring.attr('cx', f.x).attr('cy', f.y);
+  function linkRels(l){ return (l.rels && l.rels.length) ? l.rels : [{r: l.r, full: l.full || l.r, dir: 1}]; }
+  function linkDirs(l){ const rs = linkRels(l); return {fwd: rs.some(x => x.dir !== -1), bwd: rs.some(x => x.dir === -1)}; }
+  function trimmedCoords(x1, y1, x2, y2, padStart, padEnd){
+    const dx = x2 - x1, dy = y2 - y1, dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    if (dist <= padStart + padEnd + 2) return [x1, y1, x2, y2];
+    return [x1 + ux * padStart, y1 + uy * padStart, x2 - ux * padEnd, y2 - uy * padEnd];
   }
 
   function neighOf(d){
     const nb = new Set([d.i]);
-    links.forEach(l => { if (l.source.i === d.i) nb.add(l.target.i); if (l.target.i === d.i) nb.add(l.source.i); });
+    state.links.forEach(l => { if (l.source.i === d.i) nb.add(l.target.i); if (l.target.i === d.i) nb.add(l.source.i); });
     if (d.al !== undefined) nb.add(d.al);
     return nb;
   }
 
   function refresh(){
-    const f = hovered || selected;
+    if (!state.nodeSel) return;
+    const coreLabel = d => d.lbl && (state.nodes.length > 32 || d.r >= 13 || d.d >= 5);
+    const f = state.hovered || state.selected;
     const nb = f ? neighOf(f) : null;
-    labSel.style('display', d => {
+    state.labSel.style('display', d => {
       if (f && nb.has(d.i)) return null;
-      if (coreLabel(d)) return null;
+      if (state.showAll || coreLabel(d)) return null;
       return 'none';
     });
     if (!f){
-      nodeSel.classed('dim', false);
-      linkSel.classed('dim', false).classed('hl', false);
-      alignSel.classed('dim', false).classed('hl', false);
-      ring.style('display', 'none');
+      state.nodeSel.classed('dim', false);
+      state.linkSel.classed('dim', false).classed('hl', false)
+        .attr('marker-end', l => linkDirs(l).fwd ? 'url(#arr)' : null)
+        .attr('marker-start', l => linkDirs(l).bwd ? 'url(#arr-rev)' : null);
+      state.alignSel.classed('dim', false).classed('hl', false);
+      state.ring.style('display', 'none');
       return;
     }
-    nodeSel.classed('dim', d => !nb.has(d.i));
-    linkSel.classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
-           .classed('hl', l => l.source.i === f.i || l.target.i === f.i);
-    alignSel.classed('dim', a => a.a.i !== f.i && a.b.i !== f.i && a.a.i !== f.al && a.b.i !== f.al)
+    state.nodeSel.classed('dim', d => !nb.has(d.i));
+    state.linkSel
+      .classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
+      .classed('hl', l => l.source.i === f.i || l.target.i === f.i)
+      .attr('marker-end', l => !linkDirs(l).fwd ? null : ((l.source.i === f.i || l.target.i === f.i) ? 'url(#arr-hl)' : 'url(#arr)'))
+      .attr('marker-start', l => !linkDirs(l).bwd ? null : ((l.source.i === f.i || l.target.i === f.i) ? 'url(#arr-hl-rev)' : 'url(#arr-rev)'));
+    state.alignSel.classed('dim', a => a.a.i !== f.i && a.b.i !== f.i && a.a.i !== f.al && a.b.i !== f.al)
             .classed('hl', a => a.a.i === f.i || a.b.i === f.i || (f.al !== undefined && (a.a.i === f.al || a.b.i === f.al)));
-    ring.style('display', null).attr('r', rad(f) + 5).attr('cx', f.x).attr('cy', f.y);
+    state.ring.style('display', null).attr('r', rad(f) + 5).attr('cx', f.x).attr('cy', f.y);
   }
 
-  function nodeTip(d){
-    const partner = d.al !== undefined ? nodes[d.al] : null;
-    return `<b>${esc(d.n)}</b><small>${d.s === 'A' ? '左图' : '右图'} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` +
-      (partner ? `<small>对齐伙伴：${esc(partner.n)}</small>` : `<small>该节点未落在当前子图的对齐集合内</small>`);
+  function focusNode(d, pan){
+    if (!d || !state.zoom) return;
+    if (pan){
+      const k = 1.25;
+      svg.transition().duration(650).call(state.zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * k, H / 2 - d.y * k).scale(k));
+    } else {
+      const t = d3.zoomTransform(svg.node());
+      svg.transition().duration(550).call(state.zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * t.k, H / 2 - d.y * t.k).scale(t.k));
+    }
   }
-
-  nodeSel
-    .on('mouseenter', (ev, d) => { hovered = d; refresh(); showTip(nodeTip(d), ev); })
-    .on('mousemove', ev => moveTip(ev))
-    .on('mouseleave', () => { hovered = null; refresh(); hideTip(); })
-    .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
-
-  svg.on('click', () => select(null));
 
   function select(d){
-    selected = d || null;
+    state.selected = d || null;
     refresh();
-    renderDetail(selected);
+    renderDetail(state.selected);
   }
 
   function renderDetail(d){
     const box = el('g-detail');
+    const nodes = state.nodes, links = state.links, aligns = state.aligns;
     if (!d){
       const top = nodes.slice().sort((a, b) => b.g - a.g).slice(0, 7);
       box.innerHTML = `
         <div class="d-empty">
           <div class="k">Detail</div>
-          点击任意节点，这里会显示：它在全图里的度数、属性三元组、<b>对齐伙伴</b>，以及按关系列出的邻居（可点击跳转）。<br><br>
+          点击任意节点，这里会显示：它在全图里的度数、属性三元组、<b>对齐伙伴</b>，以及按方向展开的全部关系邻居（可点击跳转）。<br><br>
           当前视图：左图 <b>${nodes.filter(n => n.s === 'A').length}</b> 个实体、右图 <b>${nodes.filter(n => n.s === 'B').length}</b> 个实体、<b>${aligns.length}</b> 条对齐链接。
         </div>
         <div class="d-cap">度数最高的实体（两侧）</div>
@@ -689,8 +631,16 @@ function hideTip(){ tip.style('opacity', 0); }
       box.querySelectorAll('.d-top li').forEach(li => li.onclick = () => { const t = nodes[+li.dataset.i]; select(t); focusNode(t, true); });
       return;
     }
-    const nb = links.filter(l => l.source.i === d.i || l.target.i === d.i)
-      .map(l => l.source.i === d.i ? {dir: '→', rel: l.r, o: l.target} : {dir: '←', rel: l.r, o: l.source});
+    const nb = [];
+    links.forEach(l => {
+      if (l.source.i !== d.i && l.target.i !== d.i) return;
+      const isSrc = l.source.i === d.i;
+      const other = isSrc ? l.target : l.source;
+      linkRels(l).forEach(rel => {
+        const out = isSrc ? (rel.dir !== -1) : (rel.dir === -1);
+        nb.push({dir: out ? '→' : '←', rel: rel.r, full: rel.full, o: other});
+      });
+    });
     const partner = d.al !== undefined ? nodes[d.al] : null;
     const sideName = d.s === 'A' ? B.meta.left : B.meta.right;
     const attrs = (d.attrs || []).map(([k, v]) => `<div><span class="pk" title="${esc(k)}">${esc(k)}</span><span class="pv">${esc(v)}</span></div>`).join('');
@@ -698,73 +648,211 @@ function hideTip(){ tip.style('opacity', 0); }
       <div class="d-side"><i style="background:${d.s === 'A' ? CA : CB}"></i>${d.s === 'A' ? '左图' : '右图'} · ${esc(sideName)}</div>
       <div class="d-name">${esc(d.n)}</div>
       ${d.alt ? `<div class="d-alt">转写名：${esc(d.alt)}</div>` : ''}
-      <div class="d-meta">全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</div>
+      <div class="d-meta">全图度数 ${fmt(d.g)} · 子图三元组 ${nb.length} 条</div>
       ${partner ? `<div class="d-pair" data-i="${partner.i}"><div class="k">对齐伙伴 · Aligned</div><div class="v">${esc(partner.n)}（${partner.s === 'A' ? '左图' : '右图'}）</div></div>`
                 : `<div class="d-pair" style="cursor:default;border-color:#e2ddd2;background:#faf8f2"><div class="k" style="color:var(--faint)">对齐伙伴</div><div class="v" style="color:var(--muted);font-weight:500">不在当前子图的已标注对齐对中</div></div>`}
+      <div id="d-extra-actions"></div>
       ${d.desc ? `<div class="d-desc">${esc(d.desc)}</div>` : ''}
       <div class="d-cap">属性（${(d.attrs || []).length}）</div>
       <div class="d-attrs">${attrs || '<span style="color:var(--faint);font-size:12px">无属性三元组</span>'}</div>
       <div class="d-cap">关系邻居（${nb.length}）</div>
-      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>`;
+      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}" title="${esc(x.full || x.rel)}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>`;
     const p = box.querySelector('.d-pair[data-i]');
     if (p) p.onclick = () => { const t = nodes[+p.dataset.i]; select(t); focusNode(t, true); };
     box.querySelectorAll('.d-list li').forEach(li => li.onclick = () => {
       const t = nodes[+li.dataset.i]; select(t); focusNode(t, true);
     });
+    if (state.onDetailExtra) state.onDetailExtra(d, el('d-extra-actions'));
   }
 
-  function focusNode(d, pan){
-    if (pan){
-      const k = 1.25;
-      svg.transition().duration(650).call(zoom.transform,
-        d3.zoomIdentity.translate(W / 2 - d.x * k, H / 2 - d.y * k).scale(k));
-    } else {
-      const t = d3.zoomTransform(svg.node());
-      svg.transition().duration(550).call(zoom.transform,
-        d3.zoomIdentity.translate(W / 2 - d.x * t.k, H / 2 - d.y * t.k).scale(t.k));
+  function renderGraph(G){
+    if (curSim) curSim.stop();
+    svg.selectAll('*').remove();
+    const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i, x: (d.s === 'A' ? 300 : 920) + (Math.random() - .5) * 80, y: H / 2 + (Math.random() - .5) * 120}));
+    const links = G.links.map(l => ({r: l.r, full: l.full, rels: l.rels, source: nodes[l.s], target: nodes[l.t]}));
+    const aligns = G.align.map(a => ({a: nodes[a.a], b: nodes[a.b], main: a.main, split: a.split}));
+    state.G = G; state.nodes = nodes; state.links = links; state.aligns = aligns;
+    state.hovered = null; state.selected = null; state.searchMatches = []; state.matchIdx = 0;
+    el('graph-desc').innerHTML = G.desc;
+
+    const defs = svg.append('defs');
+    function addMarker(id, fill, refX, orient){
+      defs.append('marker').attr('id', id).attr('viewBox', '0 -4 8 8').attr('refX', refX).attr('refY', 0)
+        .attr('markerWidth', 5.2).attr('markerHeight', 5.2).attr('orient', orient)
+        .append('path').attr('d', 'M0,-3.2L7,0L0,3.2Z').attr('fill', fill);
     }
+    addMarker('arr', '#b5ac9a', 6, 'auto');
+    addMarker('arr-hl', '#b45309', 6, 'auto');
+    addMarker('arr-rev', '#b5ac9a', 6, 'auto-start-reverse');
+    addMarker('arr-hl-rev', '#b45309', 6, 'auto-start-reverse');
+
+    const root = svg.append('g');
+    const zoom = d3.zoom().scaleExtent([0.5, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+    svg.call(zoom).on('dblclick.zoom', null);
+    state.zoom = zoom;
+
+    const coreLabel = d => d.lbl && (nodes.length > 32 || d.r >= 13 || d.d >= 5);
+    function bounds(pad){
+      let ns;
+      function f(){
+        for (const d of ns){
+          const r = rad(d) + pad;
+          if (d.s === 'A'){
+            if (d.x < r) d.x += (r - d.x) * 0.5;
+            else if (d.x > MID - 26) d.x += (MID - 26 - d.x) * 0.5;
+          } else {
+            if (d.x < MID + 26) d.x += (MID + 26 - d.x) * 0.5;
+            else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
+          }
+          if (d.y < r) d.y += (r - d.y) * 0.5;
+          else if (d.y > H - r) d.y += (H - r - d.y) * 0.5;
+        }
+      }
+      f.initialize = n => { ns = n; };
+      return f;
+    }
+
+    const sparse = nodes.length <= 32;
+    const sim = d3.forceSimulation(nodes)
+      .force('link', d3.forceLink(links).distance(sparse ? 96 : 80).strength(sparse ? 0.3 : 0.4))
+      .force('charge', d3.forceManyBody().strength(d => (sparse ? -520 : -330) - d.d * (sparse ? 70 : 44)).distanceMax(900))
+      .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 14, coreLabel(d) ? Math.min(66, estW(labText(d)) / 2 + 8) : 16)).strength(1))
+      .force('x', d3.forceX(d => d.s === 'A' ? 300 : 920).strength(sparse ? 0.055 : 0.085))
+      .force('y', d3.forceY(H / 2).strength(sparse ? 0.11 : 0.075))
+      .force('bounds', bounds(sparse ? 60 : 48));
+    curSim = sim;
+
+    root.append('line').attr('class', 'midline').attr('x1', MID).attr('x2', MID).attr('y1', 18).attr('y2', H - 18);
+
+    const alignSel = root.append('g').selectAll('path').data(aligns).join('path')
+      .attr('class', d => 'alink' + (d.main ? ' main' : ''));
+
+    const linkSel = root.append('g').selectAll('line').data(links).join('line')
+      .attr('class', d => 'link' + (linkRels(d).length > 1 ? ' multi' : ''))
+      .attr('marker-end', d => linkDirs(d).fwd ? 'url(#arr)' : null)
+      .attr('marker-start', d => linkDirs(d).bwd ? 'url(#arr-rev)' : null)
+      .on('mouseenter', (ev, d) => {
+        const rs = linkRels(d);
+        const rows = rs.map(x => `<small>${x.dir === -1 ? esc(d.target.n) + ' → ' + esc(d.source.n) : esc(d.source.n) + ' → ' + esc(d.target.n)} · <b>${esc(x.r)}</b></small>`).join('');
+        showTip(`<b>关系边（${rs.length} 条三元组）</b>${rows}`, ev);
+      })
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', hideTip);
+
+    const edgeLabels = root.append('g').selectAll('text').data(links).join('text').attr('class', 'elabel')
+      .style('display', state.showRel ? null : 'none')
+      .text(d => { const n = linkRels(d).length; return n > 1 ? `${d.r} ×${n}` : d.r; });
+
+    const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
+      .attr('class', d => 'node' + (d.al !== undefined ? ' aligned' : ''))
+      .style('cursor', 'pointer')
+      .call(d3.drag()
+        .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
+        .on('drag', (ev, d) => {
+          d.fx = ev.x; d.fy = ev.y;
+          if (d.s === 'A' && d.fx > MID - 26) d.fx = MID - 26;
+          if (d.s === 'B' && d.fx < MID + 26) d.fx = MID + 26;
+        })
+        .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+    nodeSel.append('circle').attr('r', rad).attr('fill', d => d.s === 'A' ? CA : CB);
+    const labSel = nodeSel.append('text').attr('text-anchor', 'middle')
+      .attr('class', d => d.lbl && d.d >= 6 ? 'seed' : '')
+      .attr('dy', d => rad(d) + 12).text(labText);
+
+    const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
+    state.nodeSel = nodeSel; state.linkSel = linkSel; state.alignSel = alignSel;
+    state.edgeLabels = edgeLabels; state.labSel = labSel; state.ring = ring;
+
+    sim.on('tick', () => {
+      linkSel.each(function(d){
+        const dr = linkDirs(d);
+        const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y,
+          rad(d.source) + (dr.bwd ? 5 : 1), rad(d.target) + (dr.fwd ? 5 : 1));
+        d3.select(this).attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2);
+      });
+      edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      alignSel.attr('d', d => {
+        const x1 = d.a.x, y1 = d.a.y, x2 = d.b.x, y2 = d.b.y;
+        const dx = (x2 - x1) * 0.5;
+        return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+      });
+      nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
+      const f = state.hovered || state.selected;
+      if (f) ring.attr('cx', f.x).attr('cy', f.y);
+    });
+
+    function nodeTip(d){
+      const partner = d.al !== undefined ? nodes[d.al] : null;
+      return `<b>${esc(d.n)}</b><small>${d.s === 'A' ? '左图' : '右图'} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` +
+        (partner ? `<small>对齐伙伴：${esc(partner.n)}</small>` : `<small>该节点未落在当前子图的对齐集合内</small>`);
+    }
+    nodeSel
+      .on('mouseenter', (ev, d) => { state.hovered = d; refresh(); showTip(nodeTip(d), ev); })
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', () => { state.hovered = null; refresh(); hideTip(); })
+      .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
+    svg.on('click', () => select(null));
+
+    const nA = nodes.filter(n => n.s === 'A').length, nB = nodes.filter(n => n.s === 'B').length;
+    const nAl = nodes.filter(n => n.al !== undefined).length;
+    el('g-legend').innerHTML = `
+      <span class="lg"><i style="background:${CA}"></i>左图实体<em>${nA}</em></span>
+      <span class="lg"><i style="background:${CB}"></i>右图实体<em>${nB}</em></span>
+      <span class="lg"><i class="ringdot"></i>已对齐实体<em>${nAl}</em></span>
+      <span class="lg"><i class="dash"></i>对齐链接<em>${aligns.length}</em></span>
+      <span class="lg"><i class="solid"></i>种子对</span>`;
+    el('side-tag-a').textContent = '左图 · ' + B.meta.left;
+    el('side-tag-b').textContent = '右图 · ' + B.meta.right;
+
+    renderDetail(null);
+    setTimeout(refresh, 50);
+    window.__ea = {nodes, align: aligns};
   }
 
-  el('g-show-rel').addEventListener('change', ev => {
-    showRel = ev.target.checked;
-    edgeLabels.style('display', showRel ? null : 'none');
-  });
-  el('g-reset').addEventListener('click', () => {
-    svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
-    select(null);
-  });
-
-  const search = el('g-search'), hit = el('g-hit');
-  function matches(q){
-    q = q.trim().toLowerCase();
-    if (!q) return [];
-    return nodes.filter(d => d.n.toLowerCase().includes(q) || (d.alt || '').toLowerCase().includes(q))
-      .sort((a, b) => (b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q)) || b.g - a.g);
+  function bindToolbar(){
+    if (toolbarBound) return;
+    toolbarBound = true;
+    el('g-show-all').addEventListener('change', ev => { state.showAll = ev.target.checked; refresh(); });
+    el('g-show-rel').addEventListener('change', ev => {
+      state.showRel = ev.target.checked;
+      if (state.edgeLabels) state.edgeLabels.style('display', state.showRel ? null : 'none');
+    });
+    el('g-reset').addEventListener('click', () => {
+      if (state.zoom) svg.transition().duration(500).call(state.zoom.transform, d3.zoomIdentity);
+      select(null);
+    });
+    const search = el('g-search'), hit = el('g-hit');
+    function matches(q){
+      q = q.trim().toLowerCase();
+      if (!q) return [];
+      return state.nodes.filter(d => d.n.toLowerCase().includes(q) || (d.alt || '').toLowerCase().includes(q))
+        .sort((a, b) => (b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q)) || b.g - a.g);
+    }
+    search.addEventListener('input', () => {
+      const ms = matches(search.value);
+      state.searchMatches = ms; state.matchIdx = 0;
+      hit.textContent = search.value.trim() ? (ms.length ? `1 / ${ms.length}` : '无匹配') : '';
+      if (ms.length) select(ms[0]);
+    });
+    search.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter'){
+        const ms = state.searchMatches.length ? state.searchMatches : matches(search.value);
+        if (!ms.length) return;
+        if (state.selected && state.selected.i === ms[state.matchIdx].i && ms.length > 1){
+          state.matchIdx = (state.matchIdx + (ev.shiftKey ? -1 : 1) + ms.length) % ms.length;
+        }
+        hit.textContent = `${state.matchIdx + 1} / ${ms.length}`;
+        select(ms[state.matchIdx]);
+        focusNode(ms[state.matchIdx], true);
+      }
+    });
   }
-  search.addEventListener('input', () => {
-    const ms = matches(search.value);
-    hit.textContent = search.value.trim() ? (ms.length ? `${ms.length} 个匹配` : '无匹配') : '';
-    if (ms.length){ select(ms[0]); const t = ms[0]; ring.style('display', null).attr('r', rad(t) + 5).attr('cx', t.x).attr('cy', t.y); }
-  });
-  search.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter'){ const ms = matches(search.value); if (ms.length) focusNode(ms[0], true); }
-  });
 
-  // 图例
-  const nA = nodes.filter(n => n.s === 'A').length, nB = nodes.filter(n => n.s === 'B').length;
-  const nAl = nodes.filter(n => n.al !== undefined).length;
-  el('g-legend').innerHTML = `
-    <span class="lg"><i style="background:${CA}"></i>左图实体<em>${nA}</em></span>
-    <span class="lg"><i style="background:${CB}"></i>右图实体<em>${nB}</em></span>
-    <span class="lg"><i class="ringdot"></i>已对齐实体<em>${nAl}</em></span>
-    <span class="lg"><i class="dash"></i>对齐链接<em>${aligns.length}</em></span>
-    <span class="lg"><i class="solid"></i>种子对</span>`;
-  el('side-tag-a').textContent = '左图 · ' + B.meta.left;
-  el('side-tag-b').textContent = '右图 · ' + B.meta.right;
-
-  renderDetail(null);
-  setTimeout(refresh, 50);
-  window.__ea = {nodes, align: aligns};
+  bindToolbar();
+  renderGraph(B.graph);
+  window.__renderEAGraph = renderGraph;
+  window.__eaGraphState = state;
 })();
 })();
 </script>

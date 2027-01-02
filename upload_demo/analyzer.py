@@ -33,6 +33,8 @@ ROLE_LABELS = {
     "ea_ent_right": "实体对齐 · 右图实体名映射",
     "ea_rel_left": "实体对齐 · 左图关系名映射",
     "ea_rel_right": "实体对齐 · 右图关系名映射",
+    "ea_attr_left": "实体对齐 · 左图属性三元组",
+    "ea_attr_right": "实体对齐 · 右图属性三元组",
     "ea_trans_left": "实体对齐 · 左图译名（translated_name.json）",
     "names": "实体名称映射（names.json / id→name）",
     "ignore": "忽略此文件",
@@ -285,6 +287,8 @@ def _guess_roles(meta_list, task):
             roles.append("ea_ent_right" if m["side"] == 2 else "ea_ent_left")
         elif k == "rel_ids":
             roles.append("ea_rel_right" if m["side"] == 2 else "ea_rel_left")
+        elif k == "attr":
+            roles.append("ea_attr_right" if m["side"] == 2 else "ea_attr_left")
         elif k == "trans":
             roles.append("ea_trans_left")
         elif k == "names":
@@ -1087,6 +1091,39 @@ def _resolve(side, tok):
     return None
 
 
+ATTR_NT_RE = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(.*?)\s*\.\s*$')
+
+
+def _parse_ea_attrs(spec, side):
+    """解析 N-Triples 属性三元组或 3 列 TSV/CSV 属性三元组。"""
+    n = 0
+    for l in spec["text"].splitlines():
+        if not l.strip():
+            continue
+        m = ATTR_NT_RE.match(l)
+        if m:
+            n += 1
+            eid = _resolve(side, m.group(1))
+            if eid is None:
+                continue
+            prop = norm_uri(m.group(2))
+            val = m.group(3)
+            val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
+            val = val.replace('\\"', '"').replace("\\n", " ").strip()
+            side["attrs"][eid].append((prop, ellipsis(val, 120)))
+            continue
+        parts = split_fields(l, spec["sep"])
+        if len(parts) >= 3:
+            n += 1
+            eid = _resolve(side, parts[0])
+            if eid is None:
+                continue
+            prop = norm_uri(parts[1]) or parts[1]
+            val = " ".join(parts[2:]).strip().strip('"')
+            side["attrs"][eid].append((prop, ellipsis(val, 120)))
+    return n
+
+
 def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     S = {"A": _new_side(), "B": _new_side()}
     pairs = {"train": [], "valid": [], "test": []}
@@ -1095,10 +1132,15 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     names = {}
     bad_rows = 0
     skipped_pairs = 0
+    attr_specs = []
+    attr_counts = {"A": 0, "B": 0}
 
     for s in specs:
         role = s["role"]
         if role == "ignore":
+            continue
+        if role in ("ea_attr_left", "ea_attr_right"):
+            attr_specs.append(("A" if role.endswith("left") else "B", s))
             continue
         if role == "names":
             names.update(_load_names(s))
@@ -1150,6 +1192,9 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
             if tok in side["display"]:
                 side["display"][tok] = nm
 
+    for sk, sp in attr_specs:
+        attr_counts[sk] += _parse_ea_attrs(sp, S[sk])
+
     if not S["A"]["triples"] or not S["B"]["triples"]:
         raise AnalyzeError("实体对齐需要左图、右图各至少一个三元组文件（每行 h、r、t）。")
 
@@ -1189,6 +1234,46 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     ent1 = sorted(S["A"]["display"].keys())
     ent2 = sorted(S["B"]["display"].keys())
     tr1, tr2 = S["A"]["triples"], S["B"]["triples"]
+
+    # 结构同构度（邻居对齐重叠率）与对齐/未对齐度数偏差
+    nbr1 = collections.defaultdict(set)
+    for h, r, t in tr1:
+        if h != t:
+            nbr1[h].add(t)
+            nbr1[t].add(h)
+    nbr2 = collections.defaultdict(set)
+    for h, r, t in tr2:
+        if h != t:
+            nbr2[h].add(t)
+            nbr2[t].add(h)
+    sjs = []
+    for a, b in all_pairs:
+        n1, n2 = nbr1[a], nbr2[b]
+        m_cnt = sum(1 for u in n1 if a2b.get(u) in n2)
+        u_tot = len(n1) + len(n2) - m_cnt
+        sjs.append(m_cnt / u_tot if u_tot > 0 else 0.0)
+    sjs_sorted = sorted(sjs)
+    shist = [0] * 10
+    for j in sjs:
+        shist[min(9, int(j * 10))] += 1
+    struct_stats = {
+        "n": len(sjs),
+        "median": round(sjs_sorted[len(sjs) // 2], 3) if sjs else 0.0,
+        "mean": round(sum(sjs) / len(sjs), 3) if sjs else 0.0,
+        "zero_pct": round(100 * sum(1 for j in sjs if j <= 1e-9) / len(sjs), 1) if sjs else 0.0,
+        "ge30": round(100 * sum(1 for j in sjs if j >= 0.3) / len(sjs), 1) if sjs else 0.0,
+    }
+    al1_set, al2_set = set(a2b.keys()), set(b2a.keys())
+    un1_ents = [e for e in ent1 if e not in al1_set]
+    un2_ents = [e for e in ent2 if e not in al2_set]
+    aligned_avg_deg = [
+        round(sum(d1[e] for e in al1_set) / max(1, len(al1_set)), 2),
+        round(sum(d2[e] for e in al2_set) / max(1, len(al2_set)), 2),
+    ]
+    unaligned_avg_deg = [
+        round(sum(d1[e] for e in un1_ents) / max(1, len(un1_ents)), 2) if un1_ents else 0.0,
+        round(sum(d2[e] for e in un2_ents) / max(1, len(un2_ents)), 2) if un2_ents else 0.0,
+    ]
 
     # 关系频次
     def top_rels(side, k=8):
@@ -1303,14 +1388,34 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     S1, E1 = build_side(sa, out_e1, in_e1, tr1, d1, ent1)
     S2, E2 = build_side(sb, out_e2, in_e2, tr2, d2, ent2)
 
-    def side_edges(Ss, triples):
-        pe = {}
+    def rlab(side_key, tok):
+        rd = S[side_key]["rel_display"]
+        if tok in rd:
+            nm = rd[tok]
+            return _short_rel(nm), nm
+        return _short_rel(tok), tok
+
+    def side_edges(Ss, triples, side_key):
+        pe = collections.OrderedDict()
         for h, r, t in triples:
             if h in Ss and t in Ss and h != t:
                 k = (h, t) if h < t else (t, h)
-                if k not in pe:
-                    pe[k] = (h, r, t)
-        return list(pe.values())
+                pe.setdefault(k, []).append((h, r, t))
+        merged = []
+        for ts in pe.values():
+            seen_t = set()
+            uniq = []
+            for x in ts:
+                if x not in seen_t:
+                    seen_t.add(x)
+                    uniq.append(x)
+            h0, r0, t0 = uniq[0]
+            rels = []
+            for h, r, t in uniq:
+                rl, full = rlab(side_key, r)
+                rels.append({"r": rl, "full": full, "dir": 1 if h == h0 else -1})
+            merged.append((h0, r0, t0, rels))
+        return merged
 
     for _ in range(2):
         for a in list(S1):
@@ -1321,14 +1426,14 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
             a = b2a.get(b)
             if a is not None and a not in S1 and len(S1) < CAP_SIDE:
                 S1.add(a)
-    E1, E2 = side_edges(S1, tr1), side_edges(S2, tr2)
+    E1, E2 = side_edges(S1, tr1, "A"), side_edges(S2, tr2, "B")
 
     sd1 = collections.Counter()
-    for h, r, t in E1:
+    for h, r, t, _ in E1:
         sd1[h] += 1
         sd1[t] += 1
     sd2 = collections.Counter()
-    for h, r, t in E2:
+    for h, r, t, _ in E2:
         sd2[h] += 1
         sd2[t] += 1
     for e in S1:
@@ -1340,8 +1445,9 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         d = subdeg[e]
         g = gdeg.get(e, 0)
         r = 13.0 if e == seed else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1)
+        attrs_list = [[pk, val] for pk, val in S[side]["attrs"].get(e, [])[:8]]
         return {"id": f"{side}{e}", "eid": e, "n": disp.get(e, e), "s": side, "d": d, "g": g, "r": r,
-                "lbl": (e == seed) or (d >= 3), "attrs": [], "desc": ""}
+                "lbl": (e == seed) or (d >= 3), "attrs": attrs_list, "desc": ""}
 
     orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], left_names.get(x, x)))
     orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], right_names.get(x, x)))
@@ -1370,20 +1476,13 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         nodes[a["a"]]["al"] = a["b"]
         nodes[a["b"]]["al"] = a["a"]
 
-    def rlab(side_key, tok):
-        rd = S[side_key]["rel_display"]
-        if tok in rd:
-            nm = rd[tok]
-            return _short_rel(nm), nm
-        return _short_rel(tok), tok
-
     links = []
-    for h, r, t in E1:
+    for h, r, t, rels in E1:
         rl, full = rlab("A", r)
-        links.append({"s": Aidx[h], "t": Aidx[t], "r": rl, "full": full})
-    for h, r, t in E2:
+        links.append({"s": Aidx[h], "t": Aidx[t], "r": rl, "full": full, "rels": rels})
+    for h, r, t, rels in E2:
         rl, full = rlab("B", r)
-        links.append({"s": Bidx[h], "t": Bidx[t], "r": rl, "full": full})
+        links.append({"s": Bidx[h], "t": Bidx[t], "r": rl, "full": full, "rels": rels})
 
     la, lb = left_names.get(sa, sa), right_names.get(sb, sb)
     ds_esc = html.escape(dataset_name)
@@ -1414,14 +1513,16 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         "entities": [len(ent1), len(ent2)],
         "relations": [len(S["A"]["rel_display"]), len(S["B"]["rel_display"])],
         "rel_triples": [len(tr1), len(tr2)],
-        "attr_triples": [0, 0],
+        "attr_triples": [attr_counts["A"], attr_counts["B"]],
         "pair_splits": {"train": len(pair_rows["train"]), "valid": len(pair_rows["valid"]), "test": len(pair_rows["test"])},
         "align_total": n_pairs,
         "align_cov": [round(100 * n_pairs / max(1, len(ent1)), 1), round(100 * n_pairs / max(1, len(ent2)), 1)],
-        "entities_with_attrs": [0, 0],
+        "entities_with_attrs": [len(S["A"]["attrs"]), len(S["B"]["attrs"])],
         "avg_degree": [round(sum(d1.values()) / max(1, len(ent1)), 2), round(sum(d2.values()) / max(1, len(ent2)), 2)],
         "median_degree": [sorted(d1.values())[len(ent1) // 2] if ent1 else 0, sorted(d2.values())[len(ent2) // 2] if ent2 else 0],
         "max_degree": [max(d1.values()) if d1 else 0, max(d2.values()) if d2 else 0],
+        "aligned_avg_deg": aligned_avg_deg,
+        "unaligned_avg_deg": unaligned_avg_deg,
         "seed": {"a": la, "b": lb, "seed_a": sa, "seed_b": sb},
         "paper": "—",
         "deg_cap": "两条曲线分别是左右两图实体的无向度补分布；尾部越靠右，说明高度数枢纽越多。两侧度分布不一致时，邻域聚合类对齐模型会受影响。",
@@ -1447,6 +1548,7 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         "degree": {"left": ccdf_side(d1, ent1), "right": ccdf_side(d2, ent2)},
         "top_rels": {"left": top1, "right": top2},
         "name_sim": {"hist": hist, "stats": stats, "available": available, "cap": sim_cap, "note": sim_note},
+        "struct_sim": {"hist": shist, "stats": struct_stats},
         "deg_scatter": deg_scatter,
         "examples": examples,
         "graph": {"nodes": nodes, "links": links, "align": align, "desc": graph_desc, "seedA": sa, "seedB": sb,

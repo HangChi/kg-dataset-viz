@@ -199,6 +199,47 @@ def degrees(triples, ents):
 
 d1, d2 = degrees(tr1, ent1), degrees(tr2, ent2)
 
+# ---------- 结构同构度（邻居对齐重叠率）与对齐度数偏差 ----------
+nbr1 = collections.defaultdict(set)
+for h, r, t in tr1:
+    if h != t:
+        nbr1[h].add(t); nbr1[t].add(h)
+nbr2 = collections.defaultdict(set)
+for h, r, t in tr2:
+    if h != t:
+        nbr2[h].add(t); nbr2[t].add(h)
+
+sjs = []
+for a, b in all_pairs:
+    n1, n2 = nbr1[a], nbr2[b]
+    m = sum(1 for u in n1 if a2b.get(u) in n2)
+    u_tot = len(n1) + len(n2) - m
+    sjs.append(m / u_tot if u_tot > 0 else 0.0)
+sjs_sorted = sorted(sjs)
+shist = [0] * 10
+for j in sjs:
+    shist[min(9, int(j * 10))] += 1
+struct_stats = {
+    "n": len(sjs),
+    "median": round(sjs_sorted[len(sjs) // 2], 3) if sjs else 0.0,
+    "mean": round(sum(sjs) / len(sjs), 3) if sjs else 0.0,
+    "zero_pct": round(100 * sum(1 for j in sjs if j <= 1e-9) / len(sjs), 1) if sjs else 0.0,
+    "ge30": round(100 * sum(1 for j in sjs if j >= 0.3) / len(sjs), 1) if sjs else 0.0,
+}
+print("struct sim", struct_stats)
+
+al1_set, al2_set = set(a2b.keys()), set(b2a.keys())
+un1_ents = [e for e in ent1 if e not in al1_set]
+un2_ents = [e for e in ent2 if e not in al2_set]
+aligned_avg_deg = [
+    round(sum(d1[e] for e in al1_set) / max(1, len(al1_set)), 2),
+    round(sum(d2[e] for e in al2_set) / max(1, len(al2_set)), 2),
+]
+unaligned_avg_deg = [
+    round(sum(d1[e] for e in un1_ents) / max(1, len(un1_ents)), 2) if un1_ents else 0.0,
+    round(sum(d2[e] for e in un2_ents) / max(1, len(un2_ents)), 2) if un2_ents else 0.0,
+]
+
 def ccdf(deg, ents):
     cnt = collections.Counter(deg.get(e, 0) for e in ents)
     mx = max(cnt); tot = len(ents); surv = 0; arr = []
@@ -293,14 +334,24 @@ print("seed", ent1[sa], "<->", ent2[sb], "deg", d1[sa], d2[sb], "aligned:", a2b.
 S1, E1 = build_side(sa, out_e1, in_e1, tr1, d1, ent1)
 S2, E2 = build_side(sb, out_e2, in_e2, tr2, d2, ent2)
 
-def side_edges(S, triples):
-    pe = {}
+def side_edges(S, triples, relmap):
+    pe = collections.OrderedDict()
     for h, r, t in triples:
         if h in S and t in S and h != t:
             k = (h, t) if h < t else (t, h)
-            if k not in pe:
-                pe[k] = (h, r, t)
-    return list(pe.values())
+            pe.setdefault(k, []).append((h, r, t))
+    merged = []
+    for ts in pe.values():
+        seen_t = set(); uniq = []
+        for x in ts:
+            if x not in seen_t:
+                seen_t.add(x); uniq.append(x)
+        h0, r0, t0 = uniq[0]
+        rels = [{"r": REL_GLOSS.get(relmap.get(r, ""), relmap.get(r, str(r))),
+                 "full": relmap.get(r, str(r)), "dir": 1 if h == h0 else -1}
+                for h, r, t in uniq]
+        merged.append((h0, r0, t0, rels))
+    return merged
 
 # 对齐补全：把已选节点的对齐伙伴补进另一侧，让视野里出现更多「对齐线」
 for _ in range(2):
@@ -310,7 +361,7 @@ for _ in range(2):
     for b in list(S2):
         a = b2a.get(b)
         if a is not None and a not in S1 and len(S1) < CAP_SIDE: S1.add(a)
-E1, E2 = side_edges(S1, tr1), side_edges(S2, tr2)
+E1, E2 = side_edges(S1, tr1, rel1), side_edges(S2, tr2, rel2)
 print("side subgraphs", len(S1), len(E1), len(S2), len(E2))
 
 def node(ent, side, S, seed, subdeg, gdeg, attrs, descs, relmap):
@@ -326,9 +377,9 @@ def node(ent, side, S, seed, subdeg, gdeg, attrs, descs, relmap):
 ent_ = {"A": ent1, "B": ent2}
 # 子图度
 sd1 = collections.Counter()
-for h, r, t in E1: sd1[h] += 1; sd1[t] += 1
+for h, r, t, _ in E1: sd1[h] += 1; sd1[t] += 1
 sd2 = collections.Counter()
-for h, r, t in E2: sd2[h] += 1; sd2[t] += 1
+for h, r, t, _ in E2: sd2[h] += 1; sd2[t] += 1
 for e in S1: sd1.setdefault(e, 0)
 for e in S2: sd2.setdefault(e, 0)
 
@@ -355,10 +406,10 @@ for a in align:
     nodes[a["a"]]["al"] = a["b"]; nodes[a["b"]]["al"] = a["a"]
 
 links = []
-for h, r, t in E1:
-    links.append({"s": Aidx[h], "t": Aidx[t], "r": REL_GLOSS.get(rel1.get(r, ""), rel1.get(r, str(r))), "full": rel1.get(r, str(r))})
-for h, r, t in E2:
-    links.append({"s": Bidx[h], "t": Bidx[t], "r": REL_GLOSS.get(rel2.get(r, ""), rel2.get(r, str(r))), "full": rel2.get(r, str(r))})
+for h, r, t, rels in E1:
+    links.append({"s": Aidx[h], "t": Aidx[t], "r": REL_GLOSS.get(rel1.get(r, ""), rel1.get(r, str(r))), "full": rel1.get(r, str(r)), "rels": rels})
+for h, r, t, rels in E2:
+    links.append({"s": Bidx[h], "t": Bidx[t], "r": REL_GLOSS.get(rel2.get(r, ""), rel2.get(r, str(r))), "full": rel2.get(r, str(r)), "rels": rels})
 
 graph_desc = (f"种子对齐对：<b>{ent1[sa]}</b> ↔ <b>{ent2[sb]}</b>。左图（{C['lang'].split('-')[0].upper()} DBpedia）取它的 2 跳邻域 "
               f"<b>{len(S1)}</b> 个实体 / <b>{len(E1)}</b> 条关系三元组，右图（英文 DBpedia）取 <b>{len(S2)}</b> 个实体 / <b>{len(E2)}</b> 条三元组；"
@@ -379,12 +430,15 @@ base = {
         "avg_degree": [round(sum(d1.values()) / len(ent1), 2), round(sum(d2.values()) / len(ent2), 2)],
         "median_degree": [sorted(d1.values())[len(ent1) // 2], sorted(d2.values())[len(ent2) // 2]],
         "max_degree": [max(d1.values()), max(d2.values())],
+        "aligned_avg_deg": aligned_avg_deg,
+        "unaligned_avg_deg": unaligned_avg_deg,
         "seed": {"a": ent1[sa], "b": ent2[sb], "seed_a": sa, "seed_b": sb},
         "paper": "Sun et al., 2017 / 2018（DBP15K）",
     },
     "degree": {"left": ccdf1, "right": ccdf2},
     "top_rels": {"left": top1, "right": top2},
     "name_sim": {"hist": hist, "stats": sim_stats},
+    "struct_sim": {"hist": shist, "stats": struct_stats},
     "deg_scatter": deg_scatter,
     "examples": example_rows,
     "graph": {"nodes": nodes, "links": links, "align": align, "desc": graph_desc, "seedA": sa, "seedB": sb,
