@@ -103,10 +103,12 @@ def build_lp():
   <p class="sec-desc" id="embed-desc"></p>
   <div class="card scatter-card">
     <div class="scatter-head">
-      <div class="search-wrap"><input id="s-search" type="search" placeholder="在散点里找一个实体…" autocomplete="off"></div>
+      <div class="search-wrap"><input id="s-search" type="search" placeholder="在散点里找实体（回车定位）…" autocomplete="off"></div>
       <span class="hit" id="s-hit"></span>
-      <span class="s" style="font-size:11.5px;color:var(--faint);margin-left:auto">滚轮缩放 · 悬停看实体 · 点击下方图例高亮社区</span>
+      <span class="s" style="font-size:11.5px;color:var(--faint);margin-left:auto">滚轮缩放 · 点击散点看近邻 · 点击图例高亮社区</span>
+      <button class="btn" id="s-reset" style="margin-left:0">重置视图</button>
     </div>
+    <div class="snn-bar" id="s-nn" style="display:none"></div>
     <svg id="tsne" viewBox="0 0 1120 540" preserveAspectRatio="xMidYMid meet" role="img" aria-label="结构投影散点图"></svg>
     <div class="slegend" id="s-legend"></div>
     <div class="cap" id="cap-scatter"></div>

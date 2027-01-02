@@ -806,13 +806,23 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
             hop.setdefault(o, 1)
         for x in l2:
             hop.setdefault(x, 2)
-        pe = {}
+        pe = collections.OrderedDict()
         for h, r, t in train:
             if h in S and t in S and h != t:
                 k = (h, t) if h < t else (t, h)
-                if k not in pe:
-                    pe[k] = (h, r, t)
-        return S, hop, list(pe.values())
+                pe.setdefault(k, []).append((h, r, t))
+        merged = []
+        for ts in pe.values():
+            seen_t = set()
+            uniq = []
+            for x in ts:
+                if x not in seen_t:
+                    seen_t.add(x)
+                    uniq.append(x)
+            h0, r0, t0 = uniq[0]
+            rels = [{"r": _short_rel(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
+            merged.append((h0, r0, t0, rels))
+        return S, hop, merged
 
     if cand_set:
         ranked = sorted(cand_set, key=lambda e: -(len(rel_div[e]) * math.log1p(deg[e]) + 0.001 * deg[e]))
@@ -832,7 +842,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
 
     SG = nx.Graph()
     SG.add_nodes_from(sub_set)
-    for h, r, t in sel_edges:
+    for h, r, t, _ in sel_edges:
         SG.add_edge(h, t)
     comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True) if len(sub_set) > 1 else [{e} for e in sub_set]
     comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
@@ -848,13 +858,26 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
         nd = {"id": e, "n": ename(e), "t": TYPE_ORDER[t], "c": comm_of.get(e, 0), "d": d, "g": deg[e],
               "r": r, "lbl": (t <= 1) or (d >= 4)}
         nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "rt": r, "full": r} for h, r, t in sel_edges]
+    links = [{"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "rt": r, "full": r, "rels": rels} for h, r, t, rels in sel_edges]
+    eval_links = []
+    seen_ev = set()
+    for sp_name, sp_data in (("test", test), ("valid", valid)):
+        for h, r, t in sp_data:
+            if h in sub_set and t in sub_set and h != t and (h, r, t) not in seen_ev:
+                seen_ev.add((h, r, t))
+                eval_links.append({"s": nidx[h], "t": nidx[t], "r": _short_rel(r), "full": r, "split": sp_name})
+                if len(eval_links) >= 80:
+                    break
+        if len(eval_links) >= 80:
+            break
+    raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
     comm_sizes = [len(c) for c in comms]
     graph_desc = (
         f"种子实体是 <b>{html.escape(ename(seed))}</b>（按「关系种类多、度数适中」自动选出，避开巨型枢纽）：先取它的一跳邻居（按关系抽取），"
-        f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条训练集三元组（同一对实体间的多条边合并为一条）、"
-        f"<b>{len(comms)}</b> 个 Louvain 社区。节点大小正比于子图内连接数，默认按「跳数」着色，可切换为社区。")
+        f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
+        f"<b>{len(comms)}</b> 个 Louvain 社区"
+        + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 
     # ---------- 全图 Louvain + 结构投影 ----------
     train_edges_und = list({(h, t) if h < t else (t, h) for h, r, t in train if h != t})
@@ -954,10 +977,16 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
             lo, hi = np.percentile(col, 2), np.percentile(col, 98)
             span = hi - lo if hi - lo > 1e-9 else 1.0
             XY[:, k] = np.clip((col - lo) / span, 0, 1)
+        Xn = X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-12)
+        sim_mat = Xn @ Xn.T
+        np.fill_diagonal(sim_mat, -2.0)
+        nn_k = min(5, max(0, len(sample) - 1))
+        nn_idx = np.argsort(-sim_mat, axis=1)[:, :nn_k] if nn_k else np.empty((len(sample), 0), dtype=np.int64)
         for i, e in enumerate(sample):
             ci = comm_idx.get(e, TOPN)
             pts.append({"x": round(float(0.05 + 0.9 * XY[i, 0]), 4), "y": round(float(0.05 + 0.9 * XY[i, 1]), 4),
-                        "c": ci if ci < TOPN else -1, "d": train_deg[e], "n": ename(e), "m": e})
+                        "c": ci if ci < TOPN else -1, "d": train_deg[e], "n": ename(e), "m": e,
+                        "nn": [int(j) for j in nn_idx[i]]})
 
     scatter = {
         "points": pts,
@@ -1008,7 +1037,7 @@ def analyze_lp(specs, dataset_name="上传的数据集"):
                    "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_unseen,
                    "bad_rows": bad_rows},
         "diagnostics": diagnostics,
-        "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": ename(seed),
+        "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": ename(seed),
                   "desc": graph_desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": comm_sizes},
     }
     return {"base": base, "scatter": scatter}

@@ -153,9 +153,22 @@ h1{font-size:clamp(28px, 3.6vw, 40px); line-height:1.16; letter-spacing:-.02em; 
 .node text{pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:3px; stroke-linejoin:round; fill:#2b2823; font-size:10.5px; font-weight:500}
 .node text.lbl-film{font-size:11.5px; font-weight:650; fill:#111}
 .node text.lbl-dir{font-size:12px; font-weight:700; fill:#111}
-.link{stroke:#c3bbab; stroke-width:1.15px; stroke-opacity:.55; transition:opacity .18s, stroke .18s}
+.link{stroke:#c3bbab; stroke-width:1.2px; stroke-opacity:.6; transition:opacity .18s, stroke .18s; cursor:pointer}
 .link.dim{stroke-opacity:.08}
-.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.6px}
+.link.hl{stroke:#b45309; stroke-opacity:.95; stroke-width:1.8px}
+.link.multi{stroke-width:1.65px; stroke:#a59c89}
+.elink{stroke-width:1.4px; stroke-dasharray:5 4; stroke-opacity:.75; transition:opacity .18s; cursor:pointer}
+.elink.valid{stroke:#c98a3c}
+.elink.test{stroke:#4f8a5f}
+.elink.dim{stroke-opacity:.08}
+.elink.hl{stroke-opacity:1; stroke-width:2px}
+.d-ev{border-left:2px solid #4f8a5f; padding-left:6px}
+.d-ev.valid{border-left-color:#c98a3c}
+.snn-bar{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:6px 0 8px; padding:7px 10px; border-radius:9px; background:#f7f3ea; border:1px solid #ebe4d5; font-size:12px; color:#45413a}
+.snn-bar b{color:var(--ink)}
+.snn-pill{font-size:11.5px; color:#1c1b19; background:#fffdf8; border:1px solid #ddd5c3; border-radius:99px; padding:1px 9px; cursor:pointer}
+.snn-pill:hover{background:#ece6d8}
+.snn-line{stroke:#b45309; stroke-width:1.1px; stroke-dasharray:3 3; stroke-opacity:.7; pointer-events:none}
 .elabel{font-size:8.6px; fill:#8a7a5c; pointer-events:none; paint-order:stroke; stroke:#fbf9f4; stroke-width:2.5px; stroke-linejoin:round}
 .ring{fill:none; stroke:#1c1b19; stroke-width:1.6px; pointer-events:none}
 
@@ -342,9 +355,13 @@ __CHIPS__
 
   <div class="card graph-card">
     <div class="graph-toolbar">
-      <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索实体…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
+      <div class="search-wrap"><input id="g-search" type="search" placeholder="搜索实体（回车循环）…" autocomplete="off"><span class="hit" id="g-hit"></span></div>
       <label class="chk"><input type="checkbox" id="g-show-actors"> 全部姓名</label>
       <label class="chk"><input type="checkbox" id="g-show-rel"> 关系标签</label>
+      <label class="chk" id="g-eval-wrap" style="display:none"><input type="checkbox" id="g-show-eval"> Valid/Test 边 (<span id="g-eval-n">0</span>)</label>
+      <label class="sel">关系
+        <select id="g-rel-filter"><option value="">全部关系</option></select>
+      </label>
       <label class="sel">着色
         <select id="g-color"><option value="type">实体类型</option><option value="comm">Louvain 社区</option></select>
       </label>
@@ -353,7 +370,7 @@ __CHIPS__
     <div class="graph-body">
       <div class="graph-stage">
         <svg id="kg" viewBox="0 0 880 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="知识图谱子图"></svg>
-        <div class="hint">拖拽节点 · 滚轮缩放 · 点击节点固定查看邻居</div>
+        <div class="hint">拖拽节点 · 滚轮缩放 · 悬停边看平行/逆向关系 · 点击节点查看邻居</div>
       </div>
       <aside class="detail" id="g-detail"></aside>
     </div>
@@ -372,10 +389,12 @@ __CHIPS__
   <div class="metrics" id="metrics"></div>
   <div class="card scatter-card">
     <div class="scatter-head">
-      <div class="search-wrap"><input id="s-search" type="search" placeholder="在散点里找一个实体…" autocomplete="off"></div>
+      <div class="search-wrap"><input id="s-search" type="search" placeholder="在散点里找实体（回车定位）…" autocomplete="off"></div>
       <span class="hit" id="s-hit"></span>
-      <span class="s" style="font-size:11.5px;color:var(--faint);margin-left:auto">滚轮缩放 · 悬停看实体 · 点击下方图例高亮社区</span>
+      <span class="s" style="font-size:11.5px;color:var(--faint);margin-left:auto">滚轮缩放 · 点击散点看近邻 · 点击图例高亮社区</span>
+      <button class="btn" id="s-reset" style="margin-left:0">重置视图</button>
     </div>
+    <div class="snn-bar" id="s-nn" style="display:none"></div>
     <svg id="tsne" viewBox="0 0 1120 540" preserveAspectRatio="xMidYMid meet" role="img" aria-label="TransE 嵌入 t-SNE 散点图"></svg>
     <div class="slegend" id="s-legend"></div>
     <div class="cap" id="cap-scatter"></div>
@@ -594,216 +613,389 @@ function hideTip(){ tip.style('opacity', 0); }
 
 /* ================= 03 force graph ================= */
 (function(){
-  const G = B.graph;
   const W = 880, H = 620;
-  const COL_TYPE = {}; G.types.forEach(t => { COL_TYPE[t.name] = t.color; });
   const COMM_COLS = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc948', '#9c755f'];
-
-  const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i}));
-  const links = G.links.map(l => ({r: l.r, rt: l.rt, full: l.full, source: nodes[l.s], target: nodes[l.t]}));
-  const N = nodes.length, E = links.length;
-  const types = Array.from(new Set(nodes.map(d => d.t)));
-  const comms = Array.from(new Set(nodes.map(d => d.c))).sort((a, b) => a - b);
-  el('graph-desc').innerHTML = G.desc;
-
   const svg = d3.select('#kg');
-  const root = svg.append('g');
-  const zoom = d3.zoom().scaleExtent([0.45, 4]).on('zoom', ev => root.attr('transform', ev.transform));
-  svg.call(zoom).on('dblclick.zoom', null);
+  let curSim = null;
+  let toolbarBound = false;
+  let state = {
+    G: null, nodes: [], links: [], evalLinks: [], COL_TYPE: {}, comms: [],
+    hovered: null, selected: null, showActors: false, showRel: false, showEval: false,
+    colorMode: 'type', relFilter: '', searchMatches: [], matchIdx: 0,
+    nodeSel: null, linkSel: null, evalSel: null, edgeLabels: null, labSel: null, ring: null, zoom: null,
+    onDetailExtra: null,
+  };
 
   const rad = d => d.r || (4.4 + Math.sqrt(d.d) * 1.15);
   const coreLabel = d => d.lbl;
-  const dist = l => 84;
 
-  function forceBounds(pad){
-    let ns;
-    function force(){
-      for (const d of ns){
-        const r = rad(d) + pad;
-        if (d.x < r) d.x += (r - d.x) * 0.5;
-        else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
-        if (d.y < r) d.y += (r - d.y) * 0.5;
-        else if (d.y > H - r) d.y += (H - r - d.y) * 0.5;
-      }
-    }
-    force.initialize = n => { ns = n; };
-    return force;
+  function linkRels(l){
+    return (l.rels && l.rels.length) ? l.rels : [{r: l.r, full: l.full || l.r, dir: 1}];
   }
-
-  const sim = d3.forceSimulation(nodes)
-    .force('link', d3.forceLink(links).distance(dist).strength(0.38))
-    .force('charge', d3.forceManyBody().strength(d => -300 - d.d * 40).distanceMax(950))
-    .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 13, coreLabel(d) ? Math.min(58, d.n.length * 3.1) : 15)).strength(0.95))
-    .force('x', d3.forceX(W / 2).strength(0.05))
-    .force('y', d3.forceY(H / 2).strength(0.065))
-    .force('bounds', forceBounds(52));
-
-  const linkSel = root.append('g').selectAll('line').data(links).join('line').attr('class', 'link');
-  const edgeLabels = root.append('g').selectAll('text').data(links).join('text').attr('class', 'elabel').style('display', 'none').text(d => d.r);
-
-  const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
-    .attr('class', 'node').style('cursor', 'pointer')
-    .call(d3.drag()
-      .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
-      .on('drag', (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
-      .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
-
-  nodeSel.append('circle')
-    .attr('r', rad)
-    .attr('fill', d => COL_TYPE[d.t] || '#94a3b8')
-    .attr('stroke', '#fffdf8').attr('stroke-width', 1.6);
-
-  const labSel = nodeSel.append('text')
-    .attr('text-anchor', 'middle')
-    .attr('class', d => d.t === '中心实体' ? 'lbl-dir' : '')
-    .attr('dy', d => rad(d) + 12)
-    .text(d => d.n.length > 26 ? d.n.slice(0, 25) + '…' : d.n);
-
-  const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
-
-  let hovered = null, selected = null, showActors = false, showRel = false, colorMode = 'type';
-
-  sim.on('tick', ticked);
-  function ticked(){
-    linkSel.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
-    nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
-    edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
-    const f = hovered || selected;
-    if (f) ring.attr('cx', f.x).attr('cy', f.y);
+  function linkDirs(l){
+    const rs = linkRels(l);
+    return {fwd: rs.some(x => x.dir !== -1), bwd: rs.some(x => x.dir === -1)};
+  }
+  function linkMatchesRel(l, rf){
+    if (!rf) return true;
+    return linkRels(l).some(x => x.r === rf);
+  }
+  function trimmedCoords(x1, y1, x2, y2, padStart, padEnd){
+    const dx = x2 - x1, dy = y2 - y1, dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    if (dist <= padStart + padEnd + 2) return [x1, y1, x2, y2];
+    return [x1 + ux * padStart, y1 + uy * padStart, x2 - ux * padEnd, y2 - uy * padEnd];
   }
 
   function neighOf(d){
     const nb = new Set([d.i]);
-    links.forEach(l => { if (l.source.i === d.i) nb.add(l.target.i); if (l.target.i === d.i) nb.add(l.source.i); });
+    state.links.forEach(l => {
+      if (!linkMatchesRel(l, state.relFilter)) return;
+      if (l.source.i === d.i) nb.add(l.target.i);
+      if (l.target.i === d.i) nb.add(l.source.i);
+    });
+    if (state.showEval){
+      state.evalLinks.forEach(l => {
+        if (state.relFilter && l.r !== state.relFilter) return;
+        if (l.source.i === d.i) nb.add(l.target.i);
+        if (l.target.i === d.i) nb.add(l.source.i);
+      });
+    }
     return nb;
   }
 
   function refresh(){
-    const f = hovered || selected;
+    if (!state.nodeSel) return;
+    const f = state.hovered || state.selected;
+    const rf = state.relFilter;
+    let relActiveNodes = null;
+    if (rf){
+      relActiveNodes = new Set();
+      state.links.forEach(l => { if (linkMatchesRel(l, rf)){ relActiveNodes.add(l.source.i); relActiveNodes.add(l.target.i); } });
+      if (state.showEval){
+        state.evalLinks.forEach(l => { if (l.r === rf){ relActiveNodes.add(l.source.i); relActiveNodes.add(l.target.i); } });
+      }
+    }
     const nb = f ? neighOf(f) : null;
-    labSel.style('display', d => {
-      if (f && nb.has(d.i)) return null;       // 高亮节点及其邻居一律显示姓名
+    state.labSel.style('display', d => {
+      if (f && nb.has(d.i)) return null;
+      if (rf && !relActiveNodes.has(d.i)) return 'none';
       if (coreLabel(d)) return null;
-      return showActors ? null : 'none';
+      return state.showActors ? null : 'none';
     });
+    state.evalSel.style('display', l => (!state.showEval || (rf && l.r !== rf)) ? 'none' : null);
     if (!f){
-      nodeSel.classed('dim', false);
-      linkSel.classed('dim', false).classed('hl', false);
-      ring.style('display', 'none');
+      state.nodeSel.classed('dim', d => rf ? !relActiveNodes.has(d.i) : false);
+      state.linkSel.classed('dim', l => rf ? !linkMatchesRel(l, rf) : false).classed('hl', false)
+        .attr('marker-end', l => linkDirs(l).fwd ? 'url(#arr)' : null)
+        .attr('marker-start', l => linkDirs(l).bwd ? 'url(#arr-rev)' : null);
+      state.evalSel.classed('dim', false).classed('hl', false);
+      state.edgeLabels.style('display', l => (state.showRel && linkMatchesRel(l, rf)) ? null : 'none');
+      state.ring.style('display', 'none');
       return;
     }
-    nodeSel.classed('dim', d => !nb.has(d.i));
-    linkSel.classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
-           .classed('hl', l => l.source.i === f.i || l.target.i === f.i);
-    ring.style('display', null).attr('r', rad(f) + 5).attr('cx', f.x).attr('cy', f.y);
+    state.nodeSel.classed('dim', d => !nb.has(d.i));
+    state.linkSel
+      .classed('dim', l => !linkMatchesRel(l, rf) || (l.source.i !== f.i && l.target.i !== f.i))
+      .classed('hl', l => linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i))
+      .attr('marker-end', l => {
+        if (!linkDirs(l).fwd) return null;
+        const hl = linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i);
+        return hl ? 'url(#arr-hl)' : 'url(#arr)';
+      })
+      .attr('marker-start', l => {
+        if (!linkDirs(l).bwd) return null;
+        const hl = linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i);
+        return hl ? 'url(#arr-hl-rev)' : 'url(#arr-rev)';
+      });
+    state.evalSel
+      .classed('dim', l => l.source.i !== f.i && l.target.i !== f.i)
+      .classed('hl', l => l.source.i === f.i || l.target.i === f.i);
+    state.edgeLabels.style('display', l => (state.showRel && linkMatchesRel(l, rf) && (l.source.i === f.i || l.target.i === f.i)) ? null : 'none');
+    state.ring.style('display', null).attr('r', rad(f) + 5).attr('cx', f.x).attr('cy', f.y);
   }
 
-  function nodeTip(d){
-    return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
+  function focusNode(d, pan){
+    if (!d || !state.zoom) return;
+    if (pan){
+      const k = 1.35;
+      svg.transition().duration(650).call(state.zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * k, H / 2 - d.y * k).scale(k));
+    } else {
+      const t = d3.zoomTransform(svg.node());
+      svg.transition().duration(550).call(state.zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - d.x * t.k, H / 2 - d.y * t.k).scale(t.k));
+    }
   }
-
-  nodeSel
-    .on('mouseenter', (ev, d) => { hovered = d; refresh(); showTip(nodeTip(d), ev); })
-    .on('mousemove', ev => moveTip(ev))
-    .on('mouseleave', () => { hovered = null; refresh(); hideTip(); })
-    .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
-
-  svg.on('click', () => select(null));
 
   function select(d){
-    selected = d || null;
+    state.selected = d || null;
     refresh();
-    renderDetail(selected);
+    renderDetail(state.selected);
   }
 
   function renderDetail(d){
     const box = el('g-detail');
+    const nodes = state.nodes, links = state.links, evalLinks = state.evalLinks;
+    const rawTris = links.reduce((acc, l) => acc + linkRels(l).length, 0);
     if (!d){
       const top = nodes.slice().sort((a, b) => b.d - a.d).slice(0, 6);
       box.innerHTML = `
         <div class="d-empty">
           <div class="k">Detail</div>
-          点击任意节点，这里会显示它的类型、度数，以及按关系分组（带方向）的邻居列表；点邻居可以跳过去。<br><br>
-          当前子图：<b>${N}</b> 个实体 · <b>${E}</b> 条三元组 · <b>${comms.length}</b> 个社区。
+          点击任意节点，这里会显示它的类型、度数，以及按方向展开的全部关系邻居（含平行边与 Valid/Test 边）；点邻居可跳转。<br><br>
+          当前子图：<b>${nodes.length}</b> 个实体 · <b>${links.length}</b> 条展示边（<b>${rawTris}</b> 条训练三元组） · <b>${state.comms.length}</b> 个社区。
         </div>
         <div class="d-cap">连接最多的实体</div>
         <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${esc(t.n)}</span><span>${t.d}</span></li>`).join('')}</ul>`;
       box.querySelectorAll('.d-top li').forEach(li => li.onclick = () => { const t = nodes[+li.dataset.i]; select(t); focusNode(t, false); });
       return;
     }
-    const nb = links.filter(l => l.source.i === d.i || l.target.i === d.i)
-      .map(l => l.source.i === d.i ? {dir: '→', rel: l.r, o: l.target} : {dir: '←', rel: l.r, o: l.source});
+    const nb = [];
+    links.forEach(l => {
+      if (l.source.i !== d.i && l.target.i !== d.i) return;
+      const isSrc = l.source.i === d.i;
+      const other = isSrc ? l.target : l.source;
+      linkRels(l).forEach(rel => {
+        const out = isSrc ? (rel.dir !== -1) : (rel.dir === -1);
+        nb.push({dir: out ? '→' : '←', rel: rel.r, full: rel.full, o: other});
+      });
+    });
+    const evNb = [];
+    evalLinks.forEach(l => {
+      if (l.source.i === d.i) evNb.push({dir: '→', rel: l.r, split: l.split, o: l.target});
+      else if (l.target.i === d.i) evNb.push({dir: '←', rel: l.r, split: l.split, o: l.source});
+    });
     box.innerHTML = `
-      <div class="d-type"><i style="background:${COL_TYPE[d.t] || '#94a3b8'}"></i>${esc(d.t)}</div>
+      <div class="d-type"><i style="background:${state.COL_TYPE[d.t] || '#94a3b8'}"></i>${esc(d.t)}</div>
       <div class="d-name">${esc(d.n)}</div>
-      <div class="d-meta">全图度数 ${fmt(d.g)} · 子图连接 ${nb.length}</div>
+      <div class="d-meta">全图度数 ${fmt(d.g)} · 子图三元组 ${nb.length}</div>
       ${d.def ? `<div class="cap" style="margin:6px 0 0">${esc(d.def)}</div>` : ''}
-      <div class="d-cap">关系（${nb.length}）</div>
-      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>`;
+      <div id="d-extra-actions"></div>
+      <div class="d-cap">训练关系（${nb.length}）</div>
+      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}" title="${esc(x.full || x.rel)}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>
+      ${evNb.length ? `<div class="d-cap">待预测边 Valid/Test（${evNb.length}）</div>
+      <ul class="d-list" style="max-height:110px">${evNb.map(x => `<li class="d-ev ${x.split}" data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${x.split.toUpperCase()} · ${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>` : ''}`;
     box.querySelectorAll('.d-list li').forEach(li => li.onclick = () => {
       const t = nodes[+li.dataset.i]; select(t); focusNode(t, true);
     });
+    if (state.onDetailExtra) state.onDetailExtra(d, el('d-extra-actions'));
   }
 
-  function focusNode(d, pan){
-    if (pan){
-      const k = 1.35;
-      svg.transition().duration(650).call(zoom.transform,
-        d3.zoomIdentity.translate(W / 2 - d.x * k, H / 2 - d.y * k).scale(k));
-    } else {
-      // 仅把节点置于视野中心
-      const t = d3.zoomTransform(svg.node());
-      svg.transition().duration(550).call(zoom.transform,
-        d3.zoomIdentity.translate(W / 2 - d.x * t.k, H / 2 - d.y * t.k).scale(t.k));
+  function renderGraph(G){
+    if (curSim) curSim.stop();
+    svg.selectAll('*').remove();
+    const COL_TYPE = {}; (G.types || []).forEach(t => { COL_TYPE[t.name] = t.color; });
+    const nodes = G.nodes.map((d, i) => Object.assign({}, d, {i}));
+    const links = G.links.map(l => ({
+      r: l.r, rt: l.rt, full: l.full, rels: l.rels,
+      source: nodes[l.s], target: nodes[l.t],
+    }));
+    const evalLinks = (G.eval_links || []).map(l => ({
+      r: l.r, full: l.full, split: l.split,
+      source: nodes[l.s], target: nodes[l.t],
+    }));
+    const comms = Array.from(new Set(nodes.map(d => d.c))).sort((a, b) => a - b);
+    state.G = G; state.nodes = nodes; state.links = links; state.evalLinks = evalLinks;
+    state.COL_TYPE = COL_TYPE; state.comms = comms;
+    state.hovered = null; state.selected = null; state.relFilter = '';
+    state.searchMatches = []; state.matchIdx = 0;
+
+    el('graph-title').textContent = `交互式图谱 · 以 ${G.seed_name || (nodes[0] && nodes[0].n) || '种子实体'} 为种子`;
+    el('graph-desc').innerHTML = G.desc || '';
+
+    // markers
+    const defs = svg.append('defs');
+    function addMarker(id, fill, refX, orient){
+      defs.append('marker').attr('id', id).attr('viewBox', '0 -4 8 8').attr('refX', refX).attr('refY', 0)
+        .attr('markerWidth', 5.5).attr('markerHeight', 5.5).attr('orient', orient)
+        .append('path').attr('d', 'M0,-3.2L7,0L0,3.2Z').attr('fill', fill);
     }
+    addMarker('arr', '#b5ac9a', 6, 'auto');
+    addMarker('arr-hl', '#b45309', 6, 'auto');
+    addMarker('arr-rev', '#b5ac9a', 6, 'auto-start-reverse');
+    addMarker('arr-hl-rev', '#b45309', 6, 'auto-start-reverse');
+    addMarker('arr-valid', '#c98a3c', 6, 'auto');
+    addMarker('arr-test', '#4f8a5f', 6, 'auto');
+
+    const root = svg.append('g');
+    const zoom = d3.zoom().scaleExtent([0.45, 4]).on('zoom', ev => root.attr('transform', ev.transform));
+    svg.call(zoom).on('dblclick.zoom', null);
+    state.zoom = zoom;
+
+    function forceBounds(pad){
+      let ns;
+      function force(){
+        for (const d of ns){
+          const r = rad(d) + pad;
+          if (d.x < r) d.x += (r - d.x) * 0.5;
+          else if (d.x > W - r) d.x += (W - r - d.x) * 0.5;
+          if (d.y < r) d.y += (r - d.y) * 0.5;
+          else if (d.y > H - r) d.y += (H - r - d.y) * 0.5;
+        }
+      }
+      force.initialize = n => { ns = n; };
+      return force;
+    }
+
+    const sim = d3.forceSimulation(nodes)
+      .force('link', d3.forceLink(links).distance(84).strength(0.38))
+      .force('charge', d3.forceManyBody().strength(d => -300 - d.d * 40).distanceMax(950))
+      .force('collide', d3.forceCollide().radius(d => Math.max(rad(d) + 13, coreLabel(d) ? Math.min(58, d.n.length * 3.1) : 15)).strength(0.95))
+      .force('x', d3.forceX(W / 2).strength(0.05))
+      .force('y', d3.forceY(H / 2).strength(0.065))
+      .force('bounds', forceBounds(52));
+    curSim = sim;
+
+    const linkSel = root.append('g').selectAll('line').data(links).join('line')
+      .attr('class', d => 'link' + (linkRels(d).length > 1 ? ' multi' : ''))
+      .attr('marker-end', d => linkDirs(d).fwd ? 'url(#arr)' : null)
+      .attr('marker-start', d => linkDirs(d).bwd ? 'url(#arr-rev)' : null)
+      .on('mouseenter', (ev, d) => {
+        const rs = linkRels(d);
+        const rows = rs.map(x => `<small>${x.dir === -1 ? esc(d.target.n) + ' → ' + esc(d.source.n) : esc(d.source.n) + ' → ' + esc(d.target.n)} · <b>${esc(x.r)}</b></small>`).join('');
+        showTip(`<b>关系边（${rs.length} 条训练三元组）</b>${rows}`, ev);
+      })
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', hideTip);
+
+    const evalSel = root.append('g').selectAll('line').data(evalLinks).join('line')
+      .attr('class', d => 'elink ' + d.split)
+      .attr('marker-end', d => d.split === 'test' ? 'url(#arr-test)' : 'url(#arr-valid)')
+      .style('display', 'none')
+      .on('mouseenter', (ev, d) => {
+        showTip(`<b>${d.split.toUpperCase()} 待预测边</b><small>${esc(d.source.n)} → <b>${esc(d.r)}</b> → ${esc(d.target.n)}</small>`, ev);
+      })
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', hideTip);
+
+    const edgeLabels = root.append('g').selectAll('text').data(links).join('text').attr('class', 'elabel').style('display', 'none')
+      .text(d => { const n = linkRels(d).length; return n > 1 ? `${d.r} ×${n}` : d.r; });
+
+    const nodeSel = root.append('g').selectAll('g').data(nodes).join('g')
+      .attr('class', 'node').style('cursor', 'pointer')
+      .call(d3.drag()
+        .on('start', (ev, d) => { if (!ev.active) sim.alphaTarget(0.22).restart(); d.fx = d.x; d.fy = d.y; })
+        .on('drag', (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
+        .on('end', (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+    nodeSel.append('circle')
+      .attr('r', rad)
+      .attr('fill', d => state.colorMode === 'type' ? (COL_TYPE[d.t] || '#94a3b8') : COMM_COLS[d.c % COMM_COLS.length])
+      .attr('stroke', '#fffdf8').attr('stroke-width', 1.6);
+
+    const labSel = nodeSel.append('text')
+      .attr('text-anchor', 'middle')
+      .attr('class', d => d.t === '中心实体' ? 'lbl-dir' : '')
+      .attr('dy', d => rad(d) + 12)
+      .text(d => d.n.length > 26 ? d.n.slice(0, 25) + '…' : d.n);
+
+    const ring = root.append('circle').attr('class', 'ring').attr('r', 0).style('display', 'none');
+    state.nodeSel = nodeSel; state.linkSel = linkSel; state.evalSel = evalSel;
+    state.edgeLabels = edgeLabels; state.labSel = labSel; state.ring = ring;
+
+    sim.on('tick', () => {
+      linkSel.each(function(d){
+        const dr = linkDirs(d);
+        const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y,
+          rad(d.source) + (dr.bwd ? 5 : 1), rad(d.target) + (dr.fwd ? 5 : 1));
+        d3.select(this).attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2);
+      });
+      evalSel.each(function(d){
+        const [x1, y1, x2, y2] = trimmedCoords(d.source.x, d.source.y, d.target.x, d.target.y, rad(d.source) + 1, rad(d.target) + 5);
+        d3.select(this).attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2);
+      });
+      nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
+      edgeLabels.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      const f = state.hovered || state.selected;
+      if (f) ring.attr('cx', f.x).attr('cy', f.y);
+    });
+
+    function nodeTip(d){
+      return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
+    }
+    nodeSel
+      .on('mouseenter', (ev, d) => { state.hovered = d; refresh(); showTip(nodeTip(d), ev); })
+      .on('mousemove', ev => moveTip(ev))
+      .on('mouseleave', () => { state.hovered = null; refresh(); hideTip(); })
+      .on('click', (ev, d) => { ev.stopPropagation(); select(d); });
+    svg.on('click', () => select(null));
+
+    // eval toggle & rel filter options
+    el('g-eval-wrap').style.display = evalLinks.length ? '' : 'none';
+    el('g-eval-n').textContent = String(evalLinks.length);
+    const relCounts = new Map();
+    links.forEach(l => linkRels(l).forEach(x => relCounts.set(x.r, (relCounts.get(x.r) || 0) + 1)));
+    const relSorted = Array.from(relCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const rfSel = el('g-rel-filter');
+    rfSel.innerHTML = '<option value="">全部关系</option>' + relSorted.map(([r, c]) =>
+      `<option value="${esc(r)}">${esc(r)} (${c})</option>`).join('');
+    rfSel.value = '';
+
+    // legends
+    const tcount = d3.rollup(nodes, v => v.length, d => d.t);
+    el('g-legend-type').innerHTML = (G.types || []).filter(t => tcount.has(t.name)).map(t =>
+      `<span class="lg"><i style="background:${t.color}"></i>${esc(t.name)}<em>${tcount.get(t.name)}</em></span>`).join('');
+    const ccount = d3.rollup(nodes, v => v.length, d => d.c);
+    el('g-legend-comm').innerHTML = comms.map(c =>
+      `<span class="lg"><i style="background:${COMM_COLS[c % COMM_COLS.length]}"></i>社区 ${c + 1}<em>${ccount.get(c)}</em></span>`).join('');
+    const rawTris = links.reduce((acc, l) => acc + linkRels(l).length, 0);
+    el('g-note').textContent = `子图：${nodes.length} 实体 / ${links.length} 边（${rawTris} 三元组）`;
+
+    renderDetail(null);
+    setTimeout(refresh, 50);
+    window.__kg = {nodes, links, evalLinks};
   }
 
-  // ---- toolbar ----
-  el('g-show-actors').addEventListener('change', ev => { showActors = ev.target.checked; refresh(); });
-  el('g-show-rel').addEventListener('change', ev => {
-    showRel = ev.target.checked;
-    edgeLabels.style('display', showRel ? null : 'none');
-  });
-  el('g-color').addEventListener('change', ev => {
-    colorMode = ev.target.value;
-    nodeSel.select('circle').attr('fill', d => colorMode === 'type' ? (COL_TYPE[d.t] || '#94a3b8') : COMM_COLS[d.c % COMM_COLS.length]);
-    el('g-legend-type').style.display = colorMode === 'type' ? '' : 'none';
-    el('g-legend-comm').style.display = colorMode === 'comm' ? '' : 'none';
-  });
-  el('g-reset').addEventListener('click', () => {
-    svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
-    select(null);
-  });
-
-  const search = el('g-search'), hit = el('g-hit');
-  function matches(q){
-    q = q.trim().toLowerCase();
-    if (!q) return [];
-    return nodes.filter(d => d.n.toLowerCase().includes(q))
-      .sort((a, b) => (b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q)) || b.d - a.d);
+  function bindToolbar(){
+    if (toolbarBound) return;
+    toolbarBound = true;
+    el('g-show-actors').addEventListener('change', ev => { state.showActors = ev.target.checked; refresh(); });
+    el('g-show-rel').addEventListener('change', ev => { state.showRel = ev.target.checked; refresh(); });
+    el('g-show-eval').addEventListener('change', ev => { state.showEval = ev.target.checked; refresh(); });
+    el('g-rel-filter').addEventListener('change', ev => { state.relFilter = ev.target.value; refresh(); });
+    el('g-color').addEventListener('change', ev => {
+      state.colorMode = ev.target.value;
+      if (state.nodeSel) state.nodeSel.select('circle').attr('fill', d => state.colorMode === 'type' ? (state.COL_TYPE[d.t] || '#94a3b8') : COMM_COLS[d.c % COMM_COLS.length]);
+      el('g-legend-type').style.display = state.colorMode === 'type' ? '' : 'none';
+      el('g-legend-comm').style.display = state.colorMode === 'comm' ? '' : 'none';
+    });
+    el('g-reset').addEventListener('click', () => {
+      el('g-rel-filter').value = ''; state.relFilter = '';
+      if (state.zoom) svg.transition().duration(500).call(state.zoom.transform, d3.zoomIdentity);
+      select(null);
+    });
+    const search = el('g-search'), hit = el('g-hit');
+    function matches(q){
+      q = q.trim().toLowerCase();
+      if (!q) return [];
+      return state.nodes.filter(d => d.n.toLowerCase().includes(q))
+        .sort((a, b) => (b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q)) || b.d - a.d);
+    }
+    search.addEventListener('input', () => {
+      const ms = matches(search.value);
+      state.searchMatches = ms; state.matchIdx = 0;
+      hit.textContent = search.value.trim() ? (ms.length ? `1 / ${ms.length}` : '无匹配') : '';
+      if (ms.length){ select(ms[0]); }
+    });
+    search.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter'){
+        const ms = state.searchMatches.length ? state.searchMatches : matches(search.value);
+        if (!ms.length) return;
+        if (state.selected && state.selected.i === ms[state.matchIdx].i && ms.length > 1){
+          state.matchIdx = (state.matchIdx + (ev.shiftKey ? -1 : 1) + ms.length) % ms.length;
+        }
+        hit.textContent = `${state.matchIdx + 1} / ${ms.length}`;
+        select(ms[state.matchIdx]);
+        focusNode(ms[state.matchIdx], true);
+      }
+    });
   }
-  search.addEventListener('input', () => {
-    const ms = matches(search.value);
-    hit.textContent = search.value.trim() ? (ms.length ? `${ms.length} 个匹配` : '无匹配') : '';
-    if (ms.length){ select(ms[0]); const t = ms[0]; ring.style('display', null).attr('r', rad(t) + 5).attr('cx', t.x).attr('cy', t.y); }
-  });
-  search.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter'){ const ms = matches(search.value); if (ms.length) focusNode(ms[0], true); }
-  });
 
-  // ---- legends ----
-  const tcount = d3.rollup(nodes, v => v.length, d => d.t);
-  el('g-legend-type').innerHTML = G.types.filter(t => tcount.has(t.name)).map(t =>
-    `<span class="lg"><i style="background:${t.color}"></i>${esc(t.name)}<em>${tcount.get(t.name)}</em></span>`).join('');
-  const ccount = d3.rollup(nodes, v => v.length, d => d.c);
-  el('g-legend-comm').innerHTML = comms.map(c =>
-    `<span class="lg"><i style="background:${COMM_COLS[c % COMM_COLS.length]}"></i>社区 ${c + 1}<em>${ccount.get(c)}</em></span>`).join('');
-  el('g-note').textContent = `子图：${N} 实体 / ${E} 三元组`;
-
-  // 首次渲染后按当前状态刷新一次
-  renderDetail(null);
-  setTimeout(refresh, 50);
-  window.__kg = {nodes};
+  bindToolbar();
+  renderGraph(B.graph);
+  window.__renderLPGraph = renderGraph;
+  window.__lpGraphState = state;
 })();
 
 /* ================= 04 embedding scatter ================= */
@@ -820,6 +1012,7 @@ function hideTip(){ tip.style('opacity', 0); }
   const zoom = d3.zoom().scaleExtent([0.8, 8]).on('zoom', ev => root.attr('transform', ev.transform));
   svg.call(zoom).on('dblclick.zoom', null);
 
+  const nnLineGroup = root.append('g');
   const pt = root.append('g').selectAll('circle').data(pts).join('circle')
     .attr('cx', d => x(d.x)).attr('cy', d => y(d.y)).attr('r', 3.6)
     .attr('fill', d => d.c < 0 ? GRAY : COMM_COLS[d.c % COMM_COLS.length])
@@ -827,7 +1020,7 @@ function hideTip(){ tip.style('opacity', 0); }
     .attr('stroke', '#fbf9f4').attr('stroke-width', 0.6)
     .style('cursor', 'pointer');
 
-  // 每个社区标注度数最高的两个实体
+  // 每个社区标注度数最高的实体
   const labGroup = root.append('g');
   const labels = [];
   d3.rollups(pts.filter(d => d.c >= 0), v => v, d => d.c).forEach(([c, arr]) => {
@@ -852,24 +1045,80 @@ function hideTip(){ tip.style('opacity', 0); }
   const ringLab = root.append('text').attr('class', 'slabel').attr('font-size', 11).attr('fill', '#1c1b19')
     .style('display', 'none').style('pointer-events', 'none');
 
-  let activeC = null;
-  function ptOpacity(d){ return activeC === null ? 0.72 : (d.c === activeC ? 0.96 : 0.08); }
+  let activeC = null, pinnedIdx = null;
+  function ptOpacity(d, idx){
+    if (pinnedIdx !== null){
+      const p = pts[pinnedIdx];
+      const nns = p.nn || [];
+      return (idx === pinnedIdx || nns.includes(idx)) ? 1 : 0.1;
+    }
+    return activeC === null ? 0.72 : (d.c === activeC ? 0.96 : 0.08);
+  }
 
   function applyComm(){
-    pt.attr('fill-opacity', ptOpacity);
-    labSel.attr('opacity', d => activeC === null ? 1 : (d.c === activeC ? 1 : 0.08));
+    pt.attr('fill-opacity', (d, i) => ptOpacity(d, i));
+    labSel.attr('opacity', d => pinnedIdx !== null ? 0.18 : (activeC === null ? 1 : (d.c === activeC ? 1 : 0.08)));
     d3.selectAll('.slg').classed('on', function(){ return activeC !== null && +this.dataset.c === activeC; })
       .classed('dim', function(){ return activeC !== null && +this.dataset.c !== activeC; });
   }
 
+  function pinPoint(idx, doZoom){
+    pinnedIdx = (idx === null || idx === undefined) ? null : idx;
+    nnLineGroup.selectAll('*').remove();
+    const bar = el('s-nn');
+    if (pinnedIdx === null){
+      ring.style('display', 'none'); ringLab.style('display', 'none');
+      if (bar) bar.style.display = 'none';
+      applyComm();
+      return;
+    }
+    const d = pts[pinnedIdx];
+    const nns = (d.nn || []).filter(j => j >= 0 && j < pts.length);
+    ring.style('display', null).attr('cx', x(d.x)).attr('cy', y(d.y));
+    ringLab.style('display', null).attr('x', x(d.x) + 12).attr('y', y(d.y) + 4).text(d.n);
+    nns.forEach(j => {
+      const nb = pts[j];
+      nnLineGroup.append('line').attr('class', 'snn-line')
+        .attr('x1', x(d.x)).attr('y1', y(d.y)).attr('x2', x(nb.x)).attr('y2', y(nb.y));
+    });
+    if (bar){
+      bar.style.display = '';
+      bar.innerHTML = `<span>选中：<b>${esc(d.n)}</b>（度 ${fmt(d.d)}）</span>`
+        + (nns.length ? `<span style="color:var(--faint)">空间 Top-${nns.length} 最近邻：</span>` + nns.map(j => `<button class="snn-pill" data-j="${j}">${esc(pts[j].n)}</button>`).join('') : '')
+        + `<button class="snn-pill" id="s-nn-clear" style="margin-left:auto">取消选中</button>`;
+      bar.querySelectorAll('button[data-j]').forEach(b => b.onclick = () => pinPoint(+b.dataset.j, true));
+      const clr = el('s-nn-clear');
+      if (clr) clr.onclick = () => pinPoint(null, false);
+    }
+    applyComm();
+    if (doZoom){
+      const k = 2.2;
+      svg.transition().duration(550).call(zoom.transform,
+        d3.zoomIdentity.translate(W / 2 - x(d.x) * k, H / 2 - y(d.y) * k).scale(k));
+    }
+  }
+
   pt.on('mouseenter', (ev, d) => {
     d3.select(ev.currentTarget).attr('r', 7).attr('stroke', '#1c1b19').attr('stroke-width', 1.3).attr('fill-opacity', 1);
-    showTip(`<b>${esc(d.n)}</b><small>${d.c < 0 ? '其他社区' : '社区 ' + (d.c + 1) + ' · ' + esc(S.comms[d.c].name)} · 全图度数 ${fmt(d.d)}</small>`, ev);
+    showTip(`<b>${esc(d.n)}</b><small>${d.c < 0 ? '其他社区' : '社区 ' + (d.c + 1) + ' · ' + esc(S.comms[d.c].name)} · 全图度数 ${fmt(d.d)}</small><small>点击可查看空间最近邻</small>`, ev);
   }).on('mousemove', ev => moveTip(ev))
     .on('mouseleave', (ev, d) => {
-      d3.select(ev.currentTarget).attr('r', 3.6).attr('stroke', '#fbf9f4').attr('stroke-width', 0.6).attr('fill-opacity', ptOpacity(d));
+      const idx = pts.indexOf(d);
+      d3.select(ev.currentTarget).attr('r', 3.6).attr('stroke', '#fbf9f4').attr('stroke-width', 0.6).attr('fill-opacity', ptOpacity(d, idx));
       hideTip();
+    })
+    .on('click', (ev, d) => {
+      ev.stopPropagation();
+      const idx = pts.indexOf(d);
+      pinPoint(pinnedIdx === idx ? null : idx, false);
     });
+  svg.on('click', () => { if (pinnedIdx !== null) pinPoint(null, false); });
+
+  const sReset = el('s-reset');
+  if (sReset) sReset.addEventListener('click', () => {
+    activeC = null; pinPoint(null, false);
+    svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
+  });
 
   // legend
   const lg = el('s-legend');
@@ -880,6 +1129,9 @@ function hideTip(){ tip.style('opacity', 0); }
     node.addEventListener('click', () => {
       const c = +node.dataset.c;
       activeC = (activeC === c) ? null : c;
+      pinnedIdx = null;
+      nnLineGroup.selectAll('*').remove();
+      if (el('s-nn')) el('s-nn').style.display = 'none';
       applyComm();
     });
   });
@@ -897,17 +1149,30 @@ function hideTip(){ tip.style('opacity', 0); }
 
   // search
   const ss = el('s-search'), shit = el('s-hit');
+  let sMatches = [], sMatchIdx = 0;
+  function findScatter(q){
+    q = q.trim().toLowerCase();
+    if (!q) return [];
+    return pts.map((p, idx) => ({p, idx})).filter(x => x.p.n.toLowerCase().includes(q)).sort((a, b) => b.p.d - a.p.d);
+  }
   ss.addEventListener('input', () => {
-    const q = ss.value.trim().toLowerCase();
-    ring.style('display', 'none'); ringLab.style('display', 'none');
-    if (!q){ shit.textContent = ''; return; }
-    const ms = pts.filter(p => p.n.toLowerCase().includes(q)).sort((a, b) => b.d - a.d);
-    shit.textContent = ms.length ? `${ms.length} 个匹配` : '无匹配';
-    if (!ms.length) return;
-    const d = ms[0];
-    // 如果目标被缩放过，ring 在 root 坐标系下即可跟随
-    ring.style('display', null).attr('cx', x(d.x)).attr('cy', y(d.y));
-    ringLab.style('display', null).attr('x', x(d.x) + 12).attr('y', y(d.y) + 4).text(d.n);
+    const ms = findScatter(ss.value);
+    sMatches = ms; sMatchIdx = 0;
+    if (!ss.value.trim()){ shit.textContent = ''; pinPoint(null, false); return; }
+    shit.textContent = ms.length ? `1 / ${ms.length}` : '无匹配';
+    if (!ms.length){ pinPoint(null, false); return; }
+    pinPoint(ms[0].idx, false);
+  });
+  ss.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter'){
+      const ms = sMatches.length ? sMatches : findScatter(ss.value);
+      if (!ms.length) return;
+      if (pinnedIdx === ms[sMatchIdx].idx && ms.length > 1){
+        sMatchIdx = (sMatchIdx + (ev.shiftKey ? -1 : 1) + ms.length) % ms.length;
+      }
+      shit.textContent = `${sMatchIdx + 1} / ${ms.length}`;
+      pinPoint(ms[sMatchIdx].idx, true);
+    }
   });
 
   // 初始给予一个轻微居中缩放

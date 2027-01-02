@@ -341,21 +341,47 @@ def build_sub(seed, max_nodes=62):
     return S, hop, edges
 
 sub_set, hop, sel_edges = build_sub(seed, CFG.get("max_nodes", 62))
-# 无向合并：同一对实体只保留一条边（FB15k / WN18 里正反关系成对出现，全部画出来会糊成一团）
-pair_edges = {}
-for h, r, t in sel_edges:
-    key = (h, t) if h < t else (t, h)
-    if key not in pair_edges:
-        pair_edges[key] = (h, r, t)
-sel_edges = list(pair_edges.values())
+def merge_parallel_edges(triples_list, gloss_fn):
+    grouped = collections.OrderedDict()
+    for h, r, t in triples_list:
+        if h == t:
+            continue
+        key = (h, t) if h < t else (t, h)
+        grouped.setdefault(key, []).append((h, r, t))
+    merged = []
+    for key, ts in grouped.items():
+        seen_t = set()
+        uniq = []
+        for x in ts:
+            if x not in seen_t:
+                seen_t.add(x)
+                uniq.append(x)
+        h0, r0, t0 = uniq[0]
+        rels = [{"r": gloss_fn(r), "full": r, "dir": 1 if h == h0 else -1} for h, r, t in uniq]
+        merged.append((h0, r0, t0, rels))
+    return merged
+
+def collect_eval_links(S, nidx_map, gloss_fn, limit=80):
+    out = []
+    seen_e = set()
+    for sp_name, sp_data in (("test", test), ("valid", valid)):
+        for h, r, t in sp_data:
+            if h in S and t in S and h != t and (h, r, t) not in seen_e:
+                seen_e.add((h, r, t))
+                out.append({"s": nidx_map[h], "t": nidx_map[t], "r": gloss_fn(r), "full": r, "split": sp_name})
+                if len(out) >= limit:
+                    return out
+    return out
+
+merged_edges = merge_parallel_edges(sel_edges, gloss)
 SG = nx.Graph(); SG.add_nodes_from(sub_set)
-for h, r, t in sel_edges:
+for h, r, t, _ in merged_edges:
     SG.add_edge(h, t)
 comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.0), key=len, reverse=True)
 comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
 
 if CFG.get("special") == "nolan":
-    # FB15k：与 FB15k-237 页面同款「诺兰电影子图」，便于两页对照看逆向关系带来的边数差异
+    # FB15k / FB15k-237：「诺兰电影子图」，便于两页对照看逆向关系带来的边数差异
     R_DIRECT = "/film/director/film"
     R_ACTOR = "/film/actor/film./film/performance/film"
     R_GENRE = "/film/film/genre"
@@ -379,13 +405,11 @@ if CFG.get("special") == "nolan":
         for r, h in in_edges[f]:
             if r == R_ACTOR: e_type[h] = "演员"; sel.append((h, r, f))
     sub_set = set(e_type)
-    pair_edges = {}
-    for h, r, t in sel:
-        if h in sub_set and t in sub_set and h != t:
-            pair_edges.setdefault((h, t) if h < t else (t, h), (h, r, t))
-    sel_edges = list(pair_edges.values())
+    # 同时保留子图内节点间的全部平行/逆向边，悬停与详情可完整查看
+    extra = [(h, r, t) for h, r, t in train if h in sub_set and t in sub_set and h != t]
+    merged_edges = merge_parallel_edges(sel + extra, lambda r: CFG["gloss"].get(r, rshort(r)))
     SG = nx.Graph(); SG.add_nodes_from(sub_set)
-    for h, r, t in sel_edges: SG.add_edge(h, t)
+    for h, r, t, _ in merged_edges: SG.add_edge(h, t)
     comms = sorted(nx.community.louvain_communities(SG, seed=3, resolution=1.2), key=len, reverse=True)
     comm_of = {e: ci for ci, c in enumerate(comms) for e in c}
     TYPE_ORDER = list(TYPES.keys())
@@ -399,12 +423,15 @@ if CFG.get("special") == "nolan":
         nd = {"id": e, "n": ename(e), "t": t, "c": comm_of.get(e, 0), "d": d, "g": deg[e], "r": r, "lbl": lbl}
         if e in defs: nd["def"] = defs[e][1]
         nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": CFG["gloss"].get(r, rshort(r)), "rt": r, "full": r} for h, r, t in sel_edges]
+    links = [{"s": nidx[h], "t": nidx[t], "r": CFG["gloss"].get(r, rshort(r)), "rt": r, "full": r, "rels": rels} for h, r, t, rels in merged_edges]
+    eval_links = collect_eval_links(sub_set, nidx, lambda r: CFG["gloss"].get(r, rshort(r)))
+    raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": k, "color": v} for k, v in TYPES.items()]
     comm_sizes = [len(c) for c in comms]
     graph_desc = (f"种子实体是 <b>Christopher Nolan</b>：取他执导的 {len(films)} 部电影，再取这些电影的一跳邻域（演员 / 类型 / 国家 / 主创 / 获奖）"
-                  f"及其之间的连边，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条训练集边（已把成对的正反关系合并为一条）、"
-                  f"<b>{len(comms)}</b> 个 Louvain 社区。节点大小正比于其连接数，颜色按实体类型（可切换为社区）。")
+                  f"及其之间的连边，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
+                  f"<b>{len(comms)}</b> 个 Louvain 社区"
+                  + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 else:
     TYPE_ORDER = ["中心实体", "1 跳邻居", "2 跳邻居"]
     def etype(e):
@@ -422,12 +449,15 @@ else:
         if e in defs:
             nd["def"] = defs[e][1]
         nodes.append(nd)
-    links = [{"s": nidx[h], "t": nidx[t], "r": gloss(r), "rt": r, "full": r} for h, r, t in sel_edges]
+    links = [{"s": nidx[h], "t": nidx[t], "r": gloss(r), "rt": r, "full": r, "rels": rels} for h, r, t, rels in merged_edges]
+    eval_links = collect_eval_links(sub_set, nidx, gloss)
+    raw_tri_cnt = sum(len(l["rels"]) for l in links)
     graph_types = [{"name": n, "color": c} for n, c in zip(TYPE_ORDER, ["#111827", "#1d4ed8", "#0f766e"])]
     comm_sizes = [len(c) for c in comms]
-    graph_desc = (f"种子实体是 <b>{CFG['seed_name']}</b>：先取它的一跳邻居（按关系类型抽取、避开巨型枢纽），"
-                  f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条训练集三元组"
-                  f"（同一对实体间的多条边合并为一条）、<b>{len(comms)}</b> 个 Louvain 社区。节点大小正比于子图内连接数，默认按「跳数」着色，可切换为社区。")
+    graph_desc = (f"种子实体是 <b>{html.escape(CFG['seed_name'])}</b>：先取它的一跳邻居（按关系类型抽取、避开巨型枢纽），"
+                  f"再向外扩一跳，得到 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tri_cnt}</b> 条训练集三元组，悬停或点击可看全部平行/逆向关系）、"
+                  f"<b>{len(comms)}</b> 个 Louvain 社区"
+                  + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边可叠加查看。" if eval_links else "。"))
 
 print(f"subgraph: nodes={len(nodes)} links={len(links)} comms={len(comms)} hubcap={HUB_CAP}",
       collections.Counter(n["t"] for n in nodes))
@@ -462,7 +492,7 @@ base = {
                "test_unseen_triples": test_unseen_triples, "test_unseen_relations": rel_test_unseen,
                "test_relations": test_rel_n},
     "diagnostics": diagnostics,
-    "graph": {"nodes": nodes, "links": links, "seed": seed, "seed_name": CFG["seed_name"],
+    "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": CFG["seed_name"],
               "desc": graph_desc, "types": graph_types, "n_comms": len(comms),
               "comm_sizes": comm_sizes},
 }
@@ -599,8 +629,15 @@ sample = np.array(sorted(set(sample)), dtype=np.int64)
 print("tsne sample:", len(sample))
 Y = TSNE(n_components=2, perplexity=30, init="pca", learning_rate="auto", random_state=42, max_iter=750).fit_transform(E[sample].copy())
 Y = (Y - Y.min(0)) / (Y.max(0) - Y.min(0) + 1e-9)
+Es = E[sample]
+En = Es / (np.linalg.norm(Es, axis=1, keepdims=True) + 1e-12)
+sim_mat = En @ En.T
+np.fill_diagonal(sim_mat, -2.0)
+nn_k = min(5, max(0, len(sample) - 1))
+nn_idx = np.argsort(-sim_mat, axis=1)[:, :nn_k] if nn_k else np.empty((len(sample), 0), dtype=np.int64)
 points = [{"x": round(float(Y[k, 0]), 4), "y": round(float(Y[k, 1]), 4),
-           "c": int(c_of_vis[ei]), "d": int(deg_tr[ei]), "n": ename(all_e[ei]), "m": all_e[ei]}
+           "c": int(c_of_vis[ei]), "d": int(deg_tr[ei]), "n": ename(all_e[ei]), "m": all_e[ei],
+           "nn": [int(j) for j in nn_idx[k]]}
           for k, ei in enumerate(sample)]
 scatter = {"points": points,
            "comms": [{"id": i, "name": comm_names[i], "size": len(comms_all[i])} for i in range(TOPN)],
