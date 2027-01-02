@@ -268,6 +268,21 @@ def _build_export_response(entry, override_graph=None):
     return html_doc.encode("utf-8"), ascii_slug, utf8_name
 
 
+STATIC_ROOT_PAGES = {
+    "/index.html": "index.html",
+    "/gallery.html": "index.html",
+    "/compare.html": "compare.html",
+    "/fb15k237-kg-viz.html": "fb15k237-kg-viz.html",
+    "/fb15k-kg-viz.html": "fb15k-kg-viz.html",
+    "/wn18rr-kg-viz.html": "wn18rr-kg-viz.html",
+    "/wn18-kg-viz.html": "wn18-kg-viz.html",
+    "/yago310-kg-viz.html": "yago310-kg-viz.html",
+    "/ea-dbp15k-zh-en.html": "ea-dbp15k-zh-en.html",
+    "/ea-dbp15k-ja-en.html": "ea-dbp15k-ja-en.html",
+    "/ea-dbp15k-fr-en.html": "ea-dbp15k-fr-en.html",
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -445,8 +460,10 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             qget = lambda k, default="": (qs.get(k) or [default])[0]
 
-            if path in ("/", "/index.html"):
+            if path in ("/", "/upload"):
                 return self.send_file(os.path.join(WEB, "index.html"))
+            if path in STATIC_ROOT_PAGES:
+                return self.send_file(os.path.join(ROOT, STATIC_ROOT_PAGES[path]))
             if path == "/favicon.ico":
                 return self.send_bytes(204, b"", "image/x-icon")
             if path == "/d3.min.js":

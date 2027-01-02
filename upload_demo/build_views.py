@@ -80,10 +80,11 @@ UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
-      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
-      <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
-      <a class="cmp-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
-      <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="tool-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
+      <a class="tool-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
+      <a class="tool-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
+      <a class="pri-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
@@ -95,52 +96,66 @@ UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
-      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
-      <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
-      <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="tool-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
+      <a class="tool-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
+      <a class="pri-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
   </div>
 </nav>"""
 
 
 EXPLORE_CSS = """
-.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:11px 18px; background:#f7f3ea; border-bottom:1px solid var(--line); font-size:12.5px}
-.exp-tag{font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); white-space:nowrap}
+.exp-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 9px; padding:10px 16px; background:linear-gradient(180deg,#f7f3ea,#f3eee3); border-bottom:1px solid var(--line); font-size:12px}
+.exp-tag{font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#9a4406; background:#f8ebd4; border:1px solid #e7d0a5; border-radius:6px; padding:3px 7px; white-space:nowrap}
 .exp-ac{position:relative; display:inline-flex; align-items:center}
-.exp-ac input{width:210px; padding:6px 10px; border:1px solid var(--line-2); border-radius:8px; background:#fff; font:12.5px inherit; color:var(--ink); outline:none}
-.exp-ac input:focus{border-color:#c99a6b; box-shadow:0 0 0 3px rgba(180,83,9,.10)}
-.exp-drop{position:absolute; top:calc(100% + 4px); left:0; width:300px; max-height:240px; overflow:auto; background:#fffdf8; border:1px solid var(--line-2); border-radius:9px; box-shadow:0 10px 26px rgba(30,20,5,.14); z-index:40; display:none}
+.exp-ac input{width:210px; height:30px; padding:0 10px 0 30px; border:1px solid var(--line-2); border-radius:8px; background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Ccircle cx='7' cy='7' r='4.75' stroke='%238d8679' stroke-width='1.5'/%3E%3Cpath d='M10.7 10.7L14 14' stroke='%238d8679' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 9px center / 13px 13px; font:12.5px inherit; color:var(--ink); outline:none; box-shadow:inset 0 1px 2px rgba(28,27,25,.03); transition:border-color .15s, box-shadow .15s, background-color .15s}
+.exp-ac input:hover{border-color:#bfb5a2; background-color:#fff}
+.exp-ac input:focus{border-color:var(--accent); background-color:#fff; box-shadow:0 0 0 3px rgba(180,83,9,.12)}
+.exp-ac input::placeholder{color:#a0988a}
+.exp-bar select{height:30px; font:500 12px/1 inherit; padding:0 26px 0 9px; border:1px solid var(--line-2); border-radius:8px; background:#fffdf9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%236f6a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center / 11px 11px; color:var(--ink); appearance:none; -webkit-appearance:none; cursor:pointer; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:border-color .15s, background-color .15s, box-shadow .15s}
+.exp-bar select:hover{border-color:#bfb5a2; background-color:#fff}
+.exp-bar select:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(180,83,9,.13)}
+.exp-drop{position:absolute; top:calc(100% + 5px); left:0; width:308px; max-height:248px; overflow:auto; scrollbar-width:thin; scrollbar-color:#d5cebf transparent; background:#fffdf9; border:1px solid var(--line-2); border-radius:10px; box-shadow:0 12px 28px rgba(30,20,5,.15); padding:4px; z-index:40; display:none}
 .exp-drop.open{display:block}
-.exp-opt{display:flex; justify-content:space-between; gap:8px; padding:6px 10px; cursor:pointer; font-size:12px; border-bottom:1px dashed #f0eadc}
-.exp-opt:last-child{border-bottom:none}
+.exp-opt{display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 9px; border-radius:7px; cursor:pointer; font-size:12px; transition:background .12s}
 .exp-opt:hover{background:#f3eee3}
 .exp-opt .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:500}
 .exp-opt .dg{font-family:var(--mono); font-size:11px; color:var(--faint); white-space:nowrap}
-.exp-btn{font:12px inherit; padding:5px 11px; border-radius:8px; border:1px solid var(--line-2); background:#fff; color:#3a362f; cursor:pointer}
-.exp-btn:hover{background:#efe9db}
-.exp-btn.pri{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
-.exp-btn.pri:hover{background:#35322c}
+.exp-btn{height:30px; display:inline-flex; align-items:center; justify-content:center; gap:5px; font:500 12px/1 inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line-2); background:#fffdf9; color:#34302a; cursor:pointer; white-space:nowrap; box-shadow:0 1px 1px rgba(28,27,25,.04), inset 0 1px 0 rgba(255,255,255,.85); transition:background .15s, border-color .15s, box-shadow .15s, transform .08s}
+.exp-btn:hover{background:#f5f0e5; border-color:#bfb5a2; color:var(--ink); box-shadow:0 2px 5px rgba(28,27,25,.07)}
+.exp-btn:active{transform:translateY(.5px); box-shadow:none}
+.exp-btn:focus-visible{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(180,83,9,.14)}
+.exp-btn.pri{background:#1c1b19; border-color:#1c1b19; color:#fffdf8; box-shadow:0 1px 2px rgba(28,27,25,.18)}
+.exp-btn.pri:hover{background:#34312b; border-color:#34312b; color:#fff; box-shadow:0 2px 6px rgba(28,27,25,.24)}
 .exp-msg{font-size:12px; color:var(--muted)}
-.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 18px; background:#fbf8f0; border-bottom:1px solid var(--line); font-size:12.5px}
+.path-bar{display:none; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; background:#fbf8f0; border-bottom:1px solid var(--line); font-size:12.5px}
 .path-bar.open{display:flex}
 .path-out{width:100%; font-size:12px; color:#3a362f; line-height:1.7; margin-top:2px}
-.path-out .chain{background:#fffdf8; border:1px solid #ebe4d5; border-radius:7px; padding:4px 9px; margin-top:4px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
+.path-out .chain{background:#fffdf8; border:1px solid #ebe4d5; border-radius:8px; padding:5px 10px; margin-top:5px; font-family:var(--mono); font-size:11.5px; overflow-x:auto; white-space:nowrap}
 .d-acts{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
-.d-acts button{font:11.5px inherit; padding:4px 9px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#3a362f; cursor:pointer}
-.d-acts button:hover{background:#eee7d8; border-color:#c8bfae}
-.kg-modal-bg{position:fixed; inset:0; background:rgba(24,20,14,.42); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
+.d-acts button{height:28px; display:inline-flex; align-items:center; font:500 11.5px/1 inherit; padding:0 10px; border-radius:7px; border:1px solid var(--line-2); background:#faf7f0; color:#34302a; cursor:pointer; box-shadow:0 1px 1px rgba(28,27,25,.04); transition:background .15s, border-color .15s, transform .08s}
+.d-acts button:hover{background:#eee7d8; border-color:#bfb5a2}
+.d-acts button:active{transform:translateY(.5px)}
+@keyframes modalIn{from{opacity:0; transform:translateY(8px) scale(.985)}to{opacity:1; transform:none}}
+.kg-modal-bg{position:fixed; inset:0; background:rgba(24,20,14,.44); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); z-index:90; display:none; align-items:center; justify-content:center; padding:20px}
 .kg-modal-bg.open{display:flex}
-.kg-modal{background:#fffdf8; border:1px solid var(--line-2); border-radius:14px; width:min(740px, 96vw); max-height:86vh; overflow:auto; padding:20px 22px; box-shadow:0 18px 50px rgba(20,15,8,.22)}
-.kg-modal-h{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px}
-.kg-modal-h h3{margin:0; font-size:16px; font-weight:650}
-.kg-modal pre{background:#f7f4ec; border:1px solid var(--line); border-radius:9px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#2b2823; margin:10px 0}
-.kg-modal .m-tabs{display:flex; gap:6px; flex-wrap:wrap}
-.kg-modal .m-tabs button{font:12px inherit; padding:4px 11px; border-radius:99px; border:1px solid var(--line-2); background:#fff; color:#4d4840; cursor:pointer}
-.kg-modal .m-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#f6f2e9}
-.kg-modal .m-opts{display:flex; flex-direction:column; gap:8px; margin:10px 0; font-size:13px}
-.kg-modal .m-opts label{display:flex; align-items:center; gap:8px; cursor:pointer}
-.kg-modal .m-sum{background:#f6f2e8; border:1px solid var(--line); border-radius:9px; padding:10px 12px; font-size:12.5px; line-height:1.7; margin:10px 0}
-.kg-modal .m-acts{display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap}
+.kg-modal{background:#fffdf8; border:1px solid var(--line-2); border-radius:16px; width:min(760px, 96vw); max-height:86vh; overflow:auto; scrollbar-width:thin; scrollbar-color:#d5cebf transparent; padding:20px 24px; box-shadow:0 22px 60px rgba(20,15,8,.26); animation:modalIn .18s ease-out}
+.kg-modal-h{display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:14px}
+.kg-modal-h h3{margin:0; font-size:16px; font-weight:650; letter-spacing:-.01em}
+.kg-modal pre{background:#f7f4ec; border:1px solid var(--line); border-radius:10px; padding:12px 14px; font:12px/1.6 var(--mono); overflow:auto; max-height:360px; white-space:pre; color:#2b2823; margin:12px 0; scrollbar-width:thin; scrollbar-color:#d5cebf transparent}
+.kg-modal .m-tabs{display:inline-flex; gap:3px; padding:3px; border-radius:10px; background:#e8e3d7; border:1px solid #ddd6c5; flex-wrap:wrap}
+.kg-modal .m-tabs button{height:28px; display:inline-flex; align-items:center; font:500 12px/1 inherit; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#544e44; cursor:pointer; transition:all .15s}
+.kg-modal .m-tabs button:hover{background:rgba(255,253,248,.7); color:var(--ink)}
+.kg-modal .m-tabs button.on{background:#1c1b19; border-color:#1c1b19; color:#fffdf8; box-shadow:0 1px 3px rgba(28,27,25,.2)}
+.kg-modal .m-opts{display:flex; flex-direction:column; gap:7px; margin:12px 0; font-size:13px}
+.kg-modal .m-opts label{display:flex; align-items:center; gap:9px; padding:7px 10px; border-radius:9px; border:1px solid var(--line); background:#faf7f0; cursor:pointer; transition:background .14s, border-color .14s}
+.kg-modal .m-opts label:hover{background:#f4efe4; border-color:var(--line-2)}
+.kg-modal .m-opts label:has(input:checked){background:#fdf5e6; border-color:#e0c492}
+.kg-modal .m-opts input[type=checkbox]{appearance:none; -webkit-appearance:none; width:15px; height:15px; margin:0; flex:0 0 15px; border-radius:4px; border:1.5px solid #c5bba7; background:#fffdf9; cursor:pointer}
+.kg-modal .m-opts input[type=checkbox]:checked{border-color:var(--accent); background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2 5.2L4.2 7.4L8.2 2.8' stroke='%23fffdf8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 9px 9px}
+.kg-modal .m-sum{background:#f6f2e8; border:1px solid var(--line); border-radius:10px; padding:11px 14px; font-size:12.5px; line-height:1.7; margin:10px 0}
+.kg-modal .m-acts{display:flex; gap:8px; align-items:center; margin-top:14px; flex-wrap:wrap}
 """
 
 LP_EXPLORE_HTML = """  <div class="card graph-card">
@@ -156,7 +171,7 @@ LP_EXPLORE_HTML = """  <div class="card graph-card">
       <span id="exp-time-wrap" style="display:none;align-items:center;gap:6px">
         <label class="sel" style="font-size:12px">时间窗 <select id="exp-tmin"></select></label>
         <span style="color:var(--faint)">~</span>
-        <select id="exp-tmax" style="font:12px inherit;padding:4px 7px;border:1px solid var(--line-2);border-radius:7px;background:#fff"></select>
+        <select id="exp-tmax"></select>
       </span>
       <button class="exp-btn" id="exp-path-toggle">两点路径查询</button>
       <button class="exp-btn" id="exp-restore" style="display:none">恢复初始子图</button>
