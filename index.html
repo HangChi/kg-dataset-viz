@@ -13,13 +13,17 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.65 -apple-syst
 .eyebrow::before{content:"";width:22px;height:1px;background:var(--accent)}
 h1{font-size:clamp(28px,3.4vw,38px);line-height:1.18;letter-spacing:-.02em;margin:14px 0 10px}
 .lead{max-width:800px;color:#4d4840;font-size:15px;margin:0}
-.hero-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
-.cmp-cta{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-size:13px;font-weight:600;color:#fffdf8;background:#1c1b19;padding:8px 15px;border-radius:9px;transition:background .15s}
-.cmp-cta:hover{background:#38342e}
+.hero-acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:20px}
+.cmp-cta{height:36px;display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-size:13px;font-weight:600;color:#fffdf8;background:#1c1b19;padding:0 16px;border-radius:9px;box-shadow:0 1px 3px rgba(28,27,25,.2);transition:background .15s,box-shadow .15s,transform .08s}
+.cmp-cta:hover{background:#34312b;box-shadow:0 3px 10px rgba(28,27,25,.24)}
+.cmp-cta:active{transform:translateY(.5px);box-shadow:none}
+.up-cta{height:36px;display:none;align-items:center;gap:7px;text-decoration:none;font-size:13px;font-weight:600;color:#9a4406;background:#fbf5e8;border:1px solid #e2cfa9;padding:0 15px;border-radius:9px;box-shadow:0 1px 1px rgba(28,27,25,.04);transition:background .15s,border-color .15s,box-shadow .15s,transform .08s}
+.up-cta:hover{background:#f5e8cc;border-color:#d5ba88;color:#7c3604;box-shadow:0 2px 6px rgba(180,83,9,.14)}
+.up-cta:active{transform:translateY(.5px);box-shadow:none}
 .cmp-sub{font-size:12.5px;color:var(--muted);align-self:center}
 
 .diff{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}
-.tbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px 14px;border-top:3px solid var(--lp)}
+.tbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px 15px;border-top:3px solid var(--lp);box-shadow:0 1px 2px rgba(45,35,15,.04)}
 .tbox.ea{border-top-color:var(--ea)}
 .tbox .tag{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:var(--lp)}
 .tbox.ea .tag{color:var(--ea)}
@@ -39,11 +43,13 @@ h1{font-size:clamp(28px,3.4vw,38px);line-height:1.18;letter-spacing:-.02em;margi
 .sec-note{color:#5b564d;font-size:13px;margin:10px 0 4px;max-width:900px}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px;margin-top:16px}
-a.card{display:block;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px 14px;transition:transform .16s,border-color .16s,box-shadow .16s}
-a.card:hover{transform:translateY(-2px);border-color:#cdbfa5;box-shadow:0 10px 26px rgba(60,45,20,.08)}
+a.card{display:block;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px 14px;box-shadow:0 1px 2px rgba(45,35,15,.04),inset 0 1px 0 rgba(255,255,255,.7);transition:transform .16s,border-color .16s,box-shadow .16s}
+a.card:hover{transform:translateY(-2px);border-color:#c8b89a;box-shadow:0 10px 26px rgba(60,45,20,.09)}
+a.card:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(180,83,9,.16)}
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--faint)}
 .fam{letter-spacing:.04em}
-.go{color:var(--accent);font-weight:600;white-space:nowrap}
+.go{color:var(--accent);font-weight:600;white-space:nowrap;transition:transform .15s}
+a.card:hover .go{transform:translateX(2px)}
 h2{font-size:23px;margin:8px 0 6px;letter-spacing:-.01em}
 p{margin:0;color:#5b564d;font-size:13px;min-height:44px}
 .nums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0 12px;padding-top:12px;border-top:1px dashed var(--line)}
@@ -63,8 +69,10 @@ footer b{color:var(--muted);font-weight:500}
   <p class="lead">同样叫「知识图谱数据集」，链路预测和实体对齐长得完全不一样：前者是<b>一张图 + 三元组</b>，后者是<b>两张图 + 对齐实体对</b>。下面先对比两类任务的数据形态，再按任务分组给出 8 个离线页面（5 个链路预测 + 3 个实体对齐）。</p>
   <div class="hero-acts">
     <a class="cmp-cta" href="compare.html">打开 8 数据集横向对比视图 →</a>
+    <a class="up-cta" id="up-cta" href="/">↑ 上传自定义数据集分析</a>
     <span class="cmp-sub">同坐标系对比 CCDF 度分布、测试集逆向泄漏率、关系模式与 name bias</span>
   </div>
+  <script>if(location.protocol.startsWith('http'))document.getElementById('up-cta').style.display='inline-flex';</script>
 
   <div class="diff">
     <div class="tbox">
