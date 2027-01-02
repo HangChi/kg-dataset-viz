@@ -56,8 +56,39 @@ try {
 """
 
 
+def rep_block(s, start_marker, end_marker, new):
+    a = s.index(start_marker)
+    b = s.index(end_marker, a) + len(end_marker)
+    return s[:a] + new + s[b:]
+
+
+UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
+  <div class="topnav-in">
+    <a class="nav-back" href="/">← 上传另一个数据集</a>
+    <div class="nav-links">
+      <a href="#sec-overview">01 总览</a>
+      <a href="#sec-structure">02 结构</a>
+      <a href="#sec-graph">03 图谱</a>
+      <a href="#sec-embed">04 投影</a>
+    </div>
+  </div>
+</nav>"""
+
+UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
+  <div class="topnav-in">
+    <a class="nav-back" href="/">← 上传另一个数据集</a>
+    <div class="nav-links">
+      <a href="#sec-overview">01 总览</a>
+      <a href="#sec-structure">02 特征</a>
+      <a href="#sec-graph">03 双图</a>
+    </div>
+  </div>
+</nav>"""
+
+
 def build_lp():
     s = open(os.path.join(SRC, "template_gen.html"), encoding="utf-8").read()
+    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_LP)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 知识图谱数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
     s = rep(s, '<div class="eyebrow">Knowledge Graph Dataset Explorer</div>',
@@ -121,6 +152,7 @@ def build_lp():
 
 def build_ea():
     s = open(os.path.join(SRC, "ea_template.html"), encoding="utf-8").read()
+    s = rep_block(s, "<!-- @nav:start -->", "<!-- @nav:end -->", UPLOAD_NAV_EA)
     s = rep(s, "<title>__TITLE__</title>", "<title>上传数据集 · 实体对齐数据集可视化</title>")
     s = rep(s, HEADER_OLD, HEADER_NEW)
     s = rep(s, '<div class="eyebrow">Entity Alignment Dataset Explorer</div>',
