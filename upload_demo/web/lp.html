@@ -291,6 +291,7 @@ footer b{color:var(--muted); font-weight:500}
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
+      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
       <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
@@ -461,6 +462,22 @@ footer b{color:var(--muted); font-weight:500}
     <div class="slegend" id="s-legend"></div>
     <div class="cap" id="cap-scatter"></div>
   </div>
+  <div class="card" id="err-card" style="display:none;margin-top:18px">
+    <div class="card-head"><span class="t">模型预测错误诊断 · Error Analysis</span><span class="s" id="err-sub"></span></div>
+    <div class="metrics" id="err-kpis" style="margin:8px 0 14px"></div>
+    <div class="grid-2" style="margin-top:8px">
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">按实体度数分桶 MRR</span><span class="s">诊断长尾 / 冷启动性能衰减</span></div>
+        <div id="err-deg-chart"></div>
+      </div>
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">表现最差关系 Top 10</span><span class="s">按 MRR 升序</span></div>
+        <table class="asym-tbl" id="err-rel-tbl"></table>
+      </div>
+    </div>
+    <div class="card-head" style="margin-top:16px"><span class="t" style="font-size:12.5px">典型高排名错误案例（点击跳转子图检查邻域）</span><span class="s">Rank &gt; 10</span></div>
+    <table class="asym-tbl" id="err-cases-tbl"></table>
+  </div>
 </section>
 
 <footer>
@@ -497,6 +514,8 @@ try {
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
   const __exp = document.getElementById('nav-export');
   if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
+  const __cmp = document.getElementById('nav-compare');
+  if (__cmp) __cmp.style.display = '';
   const __rep = document.getElementById('nav-report');
   if (__rep) __rep.style.display = '';
   const __cln = document.getElementById('nav-clean');
@@ -1416,6 +1435,75 @@ function hideTip(){ tip.style('opacity', 0); }
   svg.call(zoom.transform, d3.zoomIdentity.translate(0, 0).scale(1));
 })();
 
+/* ================= 04b 模型预测错误诊断（可选） ================= */
+(function(){
+  const EA = B.error_analysis;
+  const card = el('err-card');
+  if (!EA || !EA.available || !card) return;
+  card.style.display = '';
+  const ov = EA.overall;
+  if (el('err-sub')) el('err-sub').textContent = `共评估 ${fmt(ov.n)} 条测试预测 · Mean Rank ${ov.mr}`;
+  if (el('err-kpis')) el('err-kpis').innerHTML = [
+    {k: 'MRR', v: ov.mrr.toFixed(4), c: `样本数 ${fmt(ov.n)}`},
+    {k: 'Hits@1', v: ov.h1 + '%', c: 'Rank = 1'},
+    {k: 'Hits@3', v: ov.h3 + '%', c: 'Rank ≤ 3'},
+    {k: 'Hits@10', v: ov.h10 + '%', c: `Mean Rank ${ov.mr}`},
+  ].map(d => `<div class="metric"><div class="k">${d.k}</div><div class="v">${d.v}</div><div class="c">${d.c}</div></div>`).join('');
+
+  // 按度数分桶条形图
+  const degWrap = el('err-deg-chart');
+  if (degWrap){
+    const rows = EA.by_degree || [];
+    const maxM = Math.max(0.05, ...rows.map(r => r.mrr));
+    degWrap.innerHTML = rows.map(r => {
+      const pct = Math.max(2, Math.round(r.mrr / maxM * 100));
+      const col = r.mrr < ov.mrr * 0.65 ? '#B8332A' : (r.mrr < ov.mrr * 0.9 ? '#D97706' : '#0F766E');
+      return `<div style="margin:9px 0">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+          <span><b>${esc(r.bucket)}</b> <span style="color:var(--faint)">(${fmt(r.n)} 条)</span></span>
+          <span class="mono" style="color:var(--ink)">MRR ${r.mrr.toFixed(3)} · H@10 ${r.h10}%</span>
+        </div>
+        <div style="height:10px;background:#ece6da;border-radius:4px;overflow:hidden">
+          <div style="height:100%;width:${r.n ? pct : 0}%;background:${col};border-radius:4px"></div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // 最差关系表
+  const relTbl = el('err-rel-tbl');
+  if (relTbl){
+    const wr = EA.worst_rels || [];
+    relTbl.innerHTML = `<thead><tr><th>关系</th><th>条数</th><th>MRR</th><th>H@1</th><th>H@10</th></tr></thead><tbody>` +
+      (wr.length ? wr.map(r => `<tr><td title="${esc(r.rel)}">${esc(r.gloss)}</td><td class="mono">${fmt(r.n)}</td><td class="mono">${r.mrr.toFixed(3)}</td><td class="mono">${r.h1}%</td><td class="mono">${r.h10}%</td></tr>`).join('')
+        : '<tr><td colspan="5" style="color:var(--faint)">暂无关系统计</td></tr>') + `</tbody>`;
+  }
+
+  // 典型高排名错误案例（点击跳转子图）
+  const caseTbl = el('err-cases-tbl');
+  if (caseTbl){
+    const cs = EA.hard_cases || [];
+    caseTbl.innerHTML = `<thead><tr><th>Rank</th><th>头实体 (度)</th><th>关系</th><th>真值尾实体 (度)</th><th>模型预测 Top-1</th></tr></thead><tbody>` +
+      (cs.length ? cs.map(c => `<tr data-h="${esc(c.h)}" style="cursor:pointer" title="点击在 03 图谱中以该头实体为中心查看邻域">
+        <td class="mono" style="color:#B8332A;font-weight:700">${fmt(c.rank)}</td>
+        <td><b>${esc(c.h_name)}</b> <span style="color:var(--faint);font-size:11px">(${c.dh})</span></td>
+        <td title="${esc(c.r)}">${esc(c.r_gloss)}</td>
+        <td>${esc(c.t_name)} <span style="color:var(--faint);font-size:11px">(${c.dt})</span></td>
+        <td style="color:var(--muted)">${c.pred_name ? esc(c.pred_name) : '—'}</td>
+      </tr>`).join('')
+        : '<tr><td colspan="5" style="color:var(--faint)">所有预测均命中 Top-10，无高排名错误案例。</td></tr>') + `</tbody>`;
+    caseTbl.querySelectorAll('tbody tr[data-h]').forEach(tr => {
+      tr.addEventListener('click', () => {
+        if (typeof window.__jumpToSeed === 'function'){
+          window.__jumpToSeed(tr.dataset.h);
+          const sec = el('sec-graph');
+          if (sec) sec.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+      });
+    });
+  }
+})();
+
 /* ================= upload_demo 全图动态探索（LP） ================= */
 (function(){
   const rid = __id;
@@ -1507,6 +1595,7 @@ function hideTip(){ tip.style('opacity', 0); }
       setMsg('已切换至 ' + (j.graph.seed_name || eid) + '（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
+  window.__jumpToSeed = loadSeed;
 
   async function expandNode(eid){
     const existing = (window.__kg && window.__kg.nodes || []).map(n => n.id);
@@ -1707,6 +1796,36 @@ function hideTip(){ tip.style('opacity', 0); }
       preview();
     }
 
+    async function openCompare(){
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典链路预测基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div><div class="m-sum">正在加载基准数据…</div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      const r = await fetch('/api/benchmarks');
+      const j = await r.json();
+      const bms = j.lp || [];
+      const m = B.meta;
+      const tot = m.triples.train + m.triples.valid + m.triples.test;
+      const revLk = (B.diagnostics && B.diagnostics.leakage && B.diagnostics.leakage.available) ? B.diagnostics.leakage.rev_pct : 0;
+      const symObj = (B.diagnostics && B.diagnostics.patterns && B.diagnostics.patterns.counts || []).find(c => c.key === 'sym');
+      const symPct = symObj ? symObj.pct : 0;
+      const cur = {dataset: m.dataset + '（当前）', entities: m.entities, relations: m.relations, triples: tot, avg_degree: m.avg_degree, rev_leak: revLk, sym_pct: symPct, models: '—', self: true};
+      // 找最相似基准（对数规模 + 平均度 + 对称率 + 泄漏率综合距离）
+      let bestBm = bms[0], bestDist = 1e9;
+      bms.forEach(bm => {
+        const d = Math.abs(Math.log10(Math.max(1, cur.avg_degree)) - Math.log10(Math.max(1, bm.avg_degree))) * 1.4
+          + Math.abs(Math.log10(Math.max(1, cur.relations)) - Math.log10(Math.max(1, bm.relations))) * 0.9
+          + Math.abs(cur.sym_pct - bm.sym_pct) / 30 + Math.abs(cur.rev_leak - bm.rev_leak) / 40;
+        if (d < bestDist){ bestDist = d; bestBm = bm; }
+      });
+      const rows = [cur, ...bms].map(x =>
+        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities)}</td><td>${fmt(x.relations)}</td><td>${fmt(x.triples)}</td><td>${Number(x.avg_degree).toFixed(1)}</td><td>${x.rev_leak}%</td><td>${x.sym_pct}%</td></tr>`).join('');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典链路预测基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-sum">结构画像最接近 <b>${esc(bestBm.dataset)}</b>；参考基线建议：<b>${esc(bestBm.models)}</b>。</div>
+        <table class="asym-tbl" style="margin-top:8px"><thead><tr><th>数据集</th><th>实体</th><th>关系</th><th>三元组</th><th>平均度</th><th>逆向泄漏</th><th>对称占比</th></tr></thead><tbody>${rows}</tbody></table>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+    }
+
+    if (el('nav-compare')) el('nav-compare').addEventListener('click', ev => { ev.preventDefault(); openCompare(); });
     if (el('nav-report')) el('nav-report').addEventListener('click', ev => { ev.preventDefault(); openReport('latex'); });
     if (el('nav-clean')) el('nav-clean').addEventListener('click', ev => { ev.preventDefault(); openClean(); });
   })();

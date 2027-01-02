@@ -236,6 +236,7 @@ footer b{color:var(--muted); font-weight:500}
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
+      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
       <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
@@ -393,6 +394,8 @@ try {
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
   const __exp = document.getElementById('nav-export');
   if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
+  const __cmp = document.getElementById('nav-compare');
+  if (__cmp) __cmp.style.display = '';
   const __rep = document.getElementById('nav-report');
   if (__rep) __rep.style.display = '';
   const __cln = document.getElementById('nav-clean');
@@ -1109,6 +1112,29 @@ function hideTip(){ tip.style('opacity', 0); }
       };
     }
     el('nav-report').addEventListener('click', ev => { ev.preventDefault(); loadEAFmt('latex'); });
+    if (el('nav-compare')) el('nav-compare').addEventListener('click', async ev => {
+      ev.preventDefault();
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典实体对齐基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div><div class="m-sum">正在加载基准数据…</div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      const r = await fetch('/api/benchmarks');
+      const j = await r.json();
+      const bms = j.ea || [];
+      const m = B.meta;
+      const cur = {
+        dataset: m.dataset + '（当前）', entities: m.entities, triples: m.rel_triples, pairs: m.align_total,
+        avg_degree: m.avg_degree, name_exact: (B.name_sim && B.name_sim.stats ? B.name_sim.stats.exact : 0),
+        struct_med: (B.struct_sim && B.struct_sim.stats ? B.struct_sim.stats.median : 0), self: true,
+      };
+      const rows = [cur, ...bms].map(x =>
+        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities[0])} / ${fmt(x.entities[1])}</td><td>${fmt(x.pairs)}</td><td>${x.avg_degree[0]} / ${x.avg_degree[1]}</td><td>${x.name_exact}%</td><td>${Number(x.struct_med).toFixed(3)}</td></tr>`).join('');
+      const tip = cur.name_exact >= 35 ? '当前数据集名称完全一致率高（强 name bias），评测建议做去名称消融。'
+        : (cur.struct_med < 0.25 ? '1 跳结构同构度偏低，纯 GNN 易受限，建议融合多跳邻域、属性或名称信息。' : '结构同构度较好，适合评测图结构对齐模型（Dual-AMN / RREA / GCN-Align）。');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典实体对齐基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-sum">${tip}</div>
+        <table class="asym-tbl" style="margin-top:8px"><thead><tr><th>数据集</th><th>左右实体</th><th>对齐对</th><th>平均度</th><th>名完全一致</th><th>结构同构中位</th></tr></thead><tbody>${rows}</tbody></table>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+    });
   }
 })();
 

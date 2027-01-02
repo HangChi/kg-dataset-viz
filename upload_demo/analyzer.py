@@ -44,6 +44,8 @@ ROLE_LABELS = {
     "lp_valid": "链路预测 · valid 三元组",
     "lp_test": "链路预测 · test 三元组",
     "lp_triples": "链路预测 · 全部三元组（无划分）",
+    "lp_emb": "链路预测 · 自定义实体嵌入（emb.npz / .tsv）",
+    "lp_preds": "链路预测 · 模型预测结果（h, r, t, rank[, pred]）",
     "ea_left": "实体对齐 · 左图三元组",
     "ea_right": "实体对齐 · 右图三元组",
     "ea_pairs": "实体对齐 · 对齐对（未划分）",
@@ -71,6 +73,7 @@ HEAD_WORDS = {
     "t", "tail", "object", "obj", "target", "dst", "o", "to", "e2", "entity2", "node2", "v",
     "left", "right", "id1", "id2", "l", "a", "b", "id", "name",
     "time", "timestamp", "ts", "date", "year", "start", "end",
+    "rank", "pred", "pred_t", "prediction", "score",
 }
 
 
@@ -443,7 +446,13 @@ def _hint_split(stem):
     return None
 
 
-def _kind(stem, cols, full):
+def _kind(stem, cols, full, has_rank_hdr=False):
+    if full.endswith(".npz"):
+        return "emb"
+    if has_rank_hdr or (re.search(r"pred|rank|error|eval", stem) and cols in (4, 5)):
+        return "preds"
+    if re.search(r"emb|embed|vec", stem) and cols >= 5:
+        return "emb"
     if re.search(r"(^|[_\-.])att(_|$)|att_triples|attr", stem):
         return "attr"
     if "ent_ids" in stem or "entity_ids" in stem or "ent2id" in stem:
@@ -493,6 +502,10 @@ def _guess_roles(meta_list, task):
                     roles.append("ignore")
             elif k == "names":
                 roles.append("names")
+            elif k == "emb":
+                roles.append("lp_emb")
+            elif k == "preds":
+                roles.append("lp_preds")
             elif k == "json" and "name" in _stem(m["name"]):
                 roles.append("names")
             else:
@@ -543,11 +556,25 @@ def _inspect_expanded(expanded):
     metas, previews, problems = [], [], []
     layouts = {}
     for f in expanded:
+        stem, full = _stem(f["name"]), f["name"].lower()
+        if full.endswith(".npz"):
+            layout = {"sep": "npz", "sep_name": "NumPy NPZ", "header": False, "order": None, "cols": 0, "n_lines": 0, "temporal": False}
+            layouts[f["name"]] = layout
+            metas.append({"name": f["name"], "kind": "emb", "split": None, "side": None, "cols": 0, "layout": layout})
+            previews.append({
+                "name": f["name"], "size": f.get("size", 0), "lines": 0,
+                "sep": "NumPy NPZ", "cols": 0, "header": False,
+                "preview": ["[二进制 NumPy NPZ 实体嵌入矩阵，需包含 E 与 ents 字段]"],
+            })
+            continue
         head_lines, preview_lines = _sample_head_lines(f, max_nonempty=120, max_preview=6)
         layout = detect_layout(f, _preloaded_lines=head_lines)
         layouts[f["name"]] = layout
-        stem, full = _stem(f["name"]), f["name"].lower()
-        kind = "attr" if layout["sep"] == "nt_attr" else ("triple" if layout.get("temporal") else _kind(stem, layout["cols"], full))
+        has_rank_hdr = bool(layout["header"] and head_lines and "rank" in head_lines[0].lower())
+        kind = "attr" if layout["sep"] == "nt_attr" else (
+            "preds" if (has_rank_hdr or (not layout.get("temporal") and re.search(r"pred|rank|error", stem) and layout["cols"] in (4, 5)))
+            else ("triple" if layout.get("temporal") else _kind(stem, layout["cols"], full, has_rank_hdr=has_rank_hdr))
+        )
         split = _hint_split(stem)
         side = 2 if "ent_ids_2" in stem or "triples_2" in stem or re.search(r"(?:^|[_\-.])2(?:$|[_\-.])", stem) else (
             1 if "ent_ids_1" in stem or "triples_1" in stem or re.search(r"(?:^|[_\-.])1(?:$|[_\-.])", stem) else None)
@@ -892,12 +919,18 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         "unlabeled": (array("i"), array("i"), array("i"), array("q") if is_temporal else None),
     }
     names = {}
+    emb_specs = []
+    pred_specs = []
     bad_rows = 0
     ts_kind = None
     for s in specs:
         role = s["role"]
         if role == "names":
             names.update(_load_names(s))
+        elif role == "lp_emb":
+            emb_specs.append(s)
+        elif role == "lp_preds":
+            pred_specs.append(s)
         elif role in ("lp_train", "lp_valid", "lp_test", "lp_triples"):
             key = "unlabeled" if role == "lp_triples" else role.split("_")[1]
             hs, rs, ts, tss = bufs[key]
@@ -1276,7 +1309,10 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
         nm = " · ".join(ellipsis(names_list[x], 20) for x in top)
         comm_names[ci] = ellipsis(nm, 48)
 
-    # 结构特征（直接按 CSR 读取 ~780 个采样点邻边，耗时 < 5ms）
+    # 结构特征或用户自定义实体嵌入投影（支持上传 emb.npz / emb.tsv）
+    user_emb_map, user_emb_dim = _load_user_embeddings(emb_specs, e2i) if emb_specs else ({}, 0)
+    used_user_emb = False
+
     top_r_tr = np.argsort(-rel_freq, kind="stable")[:24].tolist()
     top_r_tr = [ri for ri in top_r_tr if rel_freq[ri] > 0]
     r_slot = np.full(max(1, NR), -1, dtype=np.int32)
@@ -1286,33 +1322,39 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
 
     pts = []
     if len(sample) >= 3:
-        F = np.zeros((len(sample), KR + 3), dtype=np.float32)
-        for i, u in enumerate(sample):
-            s1, e1 = int(out_ptr[u]), int(out_ptr[u + 1])
-            s2, e2 = int(in_ptr[u]), int(in_ptr[u + 1])
-            r_out = out_rel[s1:e1]
-            r_in = in_rel[s2:e2]
-            d_out = out_dst[s1:e1]
-            d_in = in_dst[s2:e2]
-            tot_u = float(train_deg[u]) or 1.0
-            if KR > 0:
-                if len(r_out):
-                    sl = r_slot[r_out]
-                    sl = sl[sl >= 0]
-                    if len(sl):
-                        F[i, :KR] += np.bincount(sl, minlength=KR)
-                if len(r_in):
-                    sl = r_slot[r_in]
-                    sl = sl[sl >= 0]
-                    if len(sl):
-                        F[i, :KR] += np.bincount(sl, minlength=KR)
-                F[i, :KR] /= tot_u
-            n_rel_u = len(set(r_out.tolist()) | set(r_in.tolist()))
-            nbr_cnt_u = len(d_out) + len(d_in)
-            nbr_sum_u = (int(train_deg[d_out].sum()) if len(d_out) else 0) + (int(train_deg[d_in].sum()) if len(d_in) else 0)
-            F[i, KR] = math.log1p(int(train_deg[u]))
-            F[i, KR + 1] = math.log1p(n_rel_u)
-            F[i, KR + 2] = math.log1p(nbr_sum_u / max(1, nbr_cnt_u))
+        matched_sample = [u for u in sample if u in user_emb_map] if user_emb_map else []
+        if len(matched_sample) >= max(3, int(len(sample) * 0.3)):
+            sample = matched_sample
+            F = np.vstack([user_emb_map[u] for u in sample]).astype(np.float32)
+            used_user_emb = True
+        else:
+            F = np.zeros((len(sample), KR + 3), dtype=np.float32)
+            for i, u in enumerate(sample):
+                s1, e1 = int(out_ptr[u]), int(out_ptr[u + 1])
+                s2, e2 = int(in_ptr[u]), int(in_ptr[u + 1])
+                r_out = out_rel[s1:e1]
+                r_in = in_rel[s2:e2]
+                d_out = out_dst[s1:e1]
+                d_in = in_dst[s2:e2]
+                tot_u = float(train_deg[u]) or 1.0
+                if KR > 0:
+                    if len(r_out):
+                        sl = r_slot[r_out]
+                        sl = sl[sl >= 0]
+                        if len(sl):
+                            F[i, :KR] += np.bincount(sl, minlength=KR)
+                    if len(r_in):
+                        sl = r_slot[r_in]
+                        sl = sl[sl >= 0]
+                        if len(sl):
+                            F[i, :KR] += np.bincount(sl, minlength=KR)
+                    F[i, :KR] /= tot_u
+                n_rel_u = len(set(r_out.tolist()) | set(r_in.tolist()))
+                nbr_cnt_u = len(d_out) + len(d_in)
+                nbr_sum_u = (int(train_deg[d_out].sum()) if len(d_out) else 0) + (int(train_deg[d_in].sum()) if len(d_in) else 0)
+                F[i, KR] = math.log1p(int(train_deg[u]))
+                F[i, KR + 1] = math.log1p(n_rel_u)
+                F[i, KR + 2] = math.log1p(nbr_sum_u / max(1, nbr_cnt_u))
         mu = F.mean(0)
         sd = F.std(0)
         sd[sd < 1e-8] = 1.0
@@ -1341,8 +1383,11 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
     scatter = {
         "points": pts,
         "comms": [{"id": i, "name": comm_names.get(i, f"社区 {i + 1}"), "size": len(full_comms[i])} for i in range(TOPN)],
-        "dim": "hub-PCA", "per": PER, "rest": REST, "topn": TOPN, "note": partial_note,
+        "dim": f"user-emb-{user_emb_dim}d" if used_user_emb else "hub-PCA",
+        "per": PER, "rest": REST, "topn": TOPN,
+        "note": (f"已加载用户上传的 {user_emb_dim} 维真实实体嵌入（匹配 {len(pts):,} 个采样实体）做 PCA 投影与余弦近邻检索。" if used_user_emb else partial_note),
     }
+    error_analysis = _analyze_lp_preds(pred_specs, e2i, names_list, deg_arr) if pred_specs else {"available": False}
     # 宏观骨架图：关系 Schema 共现/串联图 + Louvain 社区超图
     schema_graph = compute_schema_graph_vec(TR, NE, NR, i2r, _short_rel, max_rels=26, max_edges=64)
     comm_graph = compute_comm_supergraph_vec(
@@ -1395,6 +1440,7 @@ def analyze_lp(specs, dataset_name="上传的数据集", progress_cb=None):
                    "bad_rows": bad_rows},
         "diagnostics": diagnostics,
         "temporal": temporal_info,
+        "error_analysis": error_analysis,
         "schema_graph": schema_graph,
         "comm_graph": comm_graph,
         "graph": {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": seed, "seed_name": names_list[seed_u],
@@ -3150,6 +3196,213 @@ def clean_lp_dataset(index, options=None, dataset_name="kg-dataset", dry_run=Fal
         )
         zf.writestr("clean_report.txt", report_txt.encode("utf-8"))
     return summary, zbuf.getvalue()
+
+
+# ------------------------------------------------------------------
+# 自定义实体嵌入加载、模型预测错误分析与经典基准横向对比
+# ------------------------------------------------------------------
+def _load_user_embeddings(emb_specs, e2i):
+    """解析用户上传的实体嵌入（.npz 含 E+ents 或 .tsv 每行 id + 浮点向量）。"""
+    out = {}
+    dim = 0
+    for s in emb_specs:
+        name = (s.get("name") or "").lower()
+        if name.endswith(".npz") and (s.get("path") or s.get("bytes")):
+            try:
+                src = s["path"] if s.get("path") else io.BytesIO(s["bytes"])
+                z = np.load(src, allow_pickle=False)
+                E_key = "E" if "E" in z else ("ent_embeddings" if "ent_embeddings" in z else None)
+                id_key = "ents" if "ents" in z else ("entities" if "entities" in z else None)
+                if E_key and id_key:
+                    E = np.asarray(z[E_key], dtype=np.float32)
+                    ents_arr = z[id_key]
+                    dim = int(E.shape[1]) if E.ndim == 2 else 0
+                    if dim >= 2:
+                        for i, eid in enumerate(ents_arr.tolist()):
+                            u = e2i.get(str(eid))
+                            if u is not None:
+                                out[u] = E[i]
+            except Exception:
+                continue
+        else:
+            sep = s.get("sep") or "\t"
+            skip_h = bool(s.get("header"))
+            with _open_text_iter(s) as fh:
+                for raw in fh:
+                    l = raw.rstrip("\r\n").strip()
+                    if not l or l[0] == "#":
+                        continue
+                    if skip_h:
+                        skip_h = False
+                        continue
+                    parts = l.split("\t") if "\t" in l else l.split()
+                    if len(parts) < 3:
+                        continue
+                    u = e2i.get(parts[0].strip())
+                    if u is None:
+                        continue
+                    try:
+                        vec = np.array([float(x) for x in parts[1:]], dtype=np.float32)
+                    except ValueError:
+                        continue
+                    if dim == 0:
+                        dim = len(vec)
+                    if len(vec) == dim:
+                        out[u] = vec
+    return out, dim
+
+
+def _analyze_lp_preds(pred_specs, e2i, names_list, deg_arr):
+    """解析模型预测结果（h, r, t, rank[, pred_t]），输出按关系/按度数分桶的 MRR 与典型错误样本。"""
+    ranks = []
+    by_rel = collections.defaultdict(list)
+    by_deg = {"冷启动 (度≤2)": [], "长尾 (3–10)": [], "中频 (11–50)": [], "枢纽 (>50)": []}
+    hard_cases = []
+    for s in pred_specs:
+        sep = s.get("sep") or "\t"
+        skip_h = bool(s.get("header"))
+        with _open_text_iter(s) as fh:
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                if skip_h:
+                    skip_h = False
+                    continue
+                parts = split_fields(l, sep)
+                if len(parts) < 4:
+                    continue
+                h_s, r_s, t_s = parts[0], parts[1], parts[2]
+                try:
+                    rk = int(float(parts[3]))
+                except ValueError:
+                    continue
+                if rk < 1:
+                    continue
+                pred_s = parts[4] if len(parts) >= 5 else ""
+                ranks.append(rk)
+                by_rel[r_s].append(rk)
+                uh = e2i.get(h_s)
+                ut = e2i.get(t_s)
+                up = e2i.get(pred_s) if pred_s else None
+                dh = int(deg_arr[uh]) if uh is not None else 0
+                dt = int(deg_arr[ut]) if ut is not None else 0
+                md = min(dh, dt)
+                bk = "冷启动 (度≤2)" if md <= 2 else ("长尾 (3–10)" if md <= 10 else ("中频 (11–50)" if md <= 50 else "枢纽 (>50)"))
+                by_deg[bk].append(rk)
+                if rk > 10:
+                    hard_cases.append((
+                        rk, h_s, names_list[uh] if uh is not None else h_s,
+                        r_s, _short_rel(r_s),
+                        t_s, names_list[ut] if ut is not None else t_s,
+                        pred_s, names_list[up] if up is not None else pred_s,
+                        dh, dt,
+                    ))
+    if not ranks:
+        return {"available": False}
+    r_arr = np.array(ranks, dtype=np.float64)
+    overall = {
+        "n": len(ranks),
+        "mrr": round(float((1.0 / r_arr).mean()), 4),
+        "h1": round(100.0 * float((r_arr <= 1).mean()), 1),
+        "h3": round(100.0 * float((r_arr <= 3).mean()), 1),
+        "h10": round(100.0 * float((r_arr <= 10).mean()), 1),
+        "mr": round(float(r_arr.mean()), 1),
+    }
+    deg_buckets = []
+    for bk, lst in by_deg.items():
+        if not lst:
+            deg_buckets.append({"bucket": bk, "n": 0, "mrr": 0.0, "h10": 0.0})
+            continue
+        a = np.array(lst, dtype=np.float64)
+        deg_buckets.append({"bucket": bk, "n": len(lst), "mrr": round(float((1.0 / a).mean()), 4),
+                            "h10": round(100.0 * float((a <= 10).mean()), 1)})
+    rel_rows = []
+    for r_s, lst in by_rel.items():
+        if len(lst) < 2 and len(by_rel) > 10:
+            continue
+        a = np.array(lst, dtype=np.float64)
+        rel_rows.append({"rel": r_s, "gloss": _short_rel(r_s), "n": len(lst),
+                         "mrr": round(float((1.0 / a).mean()), 4),
+                         "h1": round(100.0 * float((a <= 1).mean()), 1),
+                         "h10": round(100.0 * float((a <= 10).mean()), 1)})
+    rel_rows.sort(key=lambda x: (x["mrr"], -x["n"]))
+    hard_cases.sort(key=lambda x: -x[0])
+    return {
+        "available": True,
+        "overall": overall,
+        "by_degree": deg_buckets,
+        "worst_rels": rel_rows[:10],
+        "hard_cases": [
+            {"rank": x[0], "h": x[1], "h_name": x[2], "r": x[3], "r_gloss": x[4],
+             "t": x[5], "t_name": x[6], "pred": x[7], "pred_name": x[8], "dh": x[9], "dt": x[10]}
+            for x in hard_cases[:15]
+        ],
+    }
+
+
+_FALLBACK_BENCHMARKS = {
+    "lp": [
+        {"dataset": "FB15k-237", "entities": 14541, "relations": 237, "triples": 310116, "avg_degree": 42.65, "rev_leak": 0.0, "sym_pct": 14.3, "models": "RotatE / TuckER / NBFNet"},
+        {"dataset": "FB15k", "entities": 14951, "relations": 1345, "triples": 592213, "avg_degree": 79.22, "rev_leak": 81.9, "sym_pct": 8.8, "models": "含强逆向泄漏，推荐改用 FB15k-237"},
+        {"dataset": "WN18RR", "entities": 40943, "relations": 11, "triples": 93003, "avg_degree": 4.54, "rev_leak": 0.0, "sym_pct": 35.1, "models": "RotatE / ComplEx / 层次双曲模型"},
+        {"dataset": "WN18", "entities": 40943, "relations": 18, "triples": 151442, "avg_degree": 7.40, "rev_leak": 93.9, "sym_pct": 2.9, "models": "含极高逆向泄漏，推荐改用 WN18RR"},
+        {"dataset": "YAGO3-10", "entities": 123183, "relations": 37, "triples": 1089040, "avg_degree": 17.68, "rev_leak": 0.1, "sym_pct": 0.3, "models": "RotatE / ComplEx / 大规模采样方法"},
+    ],
+    "ea": [
+        {"dataset": "DBP15K (ZH-EN)", "entities": [19388, 19572], "triples": [70414, 95142], "pairs": 15000, "avg_degree": [7.26, 9.72], "name_exact": 29.7, "struct_med": 0.400},
+        {"dataset": "DBP15K (JA-EN)", "entities": [19814, 19780], "triples": [77214, 93484], "pairs": 15000, "avg_degree": [7.79, 9.45], "name_exact": 28.0, "struct_med": 0.429},
+        {"dataset": "DBP15K (FR-EN)", "entities": [19661, 19993], "triples": [105998, 115722], "pairs": 15000, "avg_degree": [10.78, 11.58], "name_exact": 43.6, "struct_med": 0.500},
+    ],
+}
+
+
+def get_benchmark_profiles():
+    """读取本仓库经典基准数据集画像（优先读 out/*/base.json，缺失时回退内置准确摘要）。"""
+    out_dir = os.path.join(ROOT, "out")
+    lp_list = []
+    for ds, models in [
+        ("FB15k-237", "RotatE / TuckER / NBFNet"),
+        ("FB15k", "含强逆向泄漏，推荐改用 FB15k-237"),
+        ("WN18RR", "RotatE / ComplEx / 层次双曲模型"),
+        ("WN18", "含极高逆向泄漏，推荐改用 WN18RR"),
+        ("YAGO3-10", "RotatE / ComplEx / 大规模采样方法"),
+    ]:
+        p = os.path.join(out_dir, ds, "base.json")
+        if os.path.isfile(p):
+            try:
+                b = json.load(open(p, encoding="utf-8"))
+                m = b["meta"]
+                pats = {c["key"]: c["pct"] for c in b.get("diagnostics", {}).get("patterns", {}).get("counts", [])}
+                lp_list.append({
+                    "dataset": ds, "entities": m["entities"], "relations": m["relations"],
+                    "triples": sum(m["triples"].values()), "avg_degree": m["avg_degree"],
+                    "rev_leak": b.get("diagnostics", {}).get("leakage", {}).get("rev_pct", 0.0),
+                    "sym_pct": pats.get("sym", 0.0), "models": models,
+                })
+                continue
+            except Exception:
+                pass
+    ea_list = []
+    for key, lbl in [("EA_ZH_EN", "DBP15K (ZH-EN)"), ("EA_JA_EN", "DBP15K (JA-EN)"), ("EA_FR_EN", "DBP15K (FR-EN)")]:
+        p = os.path.join(out_dir, key, "base.json")
+        if os.path.isfile(p):
+            try:
+                b = json.load(open(p, encoding="utf-8"))
+                m = b["meta"]
+                ea_list.append({
+                    "dataset": lbl, "entities": m["entities"], "triples": m["rel_triples"],
+                    "pairs": m["align_total"], "avg_degree": m["avg_degree"],
+                    "name_exact": b.get("name_sim", {}).get("stats", {}).get("exact", 0.0),
+                    "struct_med": b.get("struct_sim", {}).get("stats", {}).get("median", 0.0),
+                })
+            except Exception:
+                pass
+    return {
+        "lp": lp_list if len(lp_list) == 5 else _FALLBACK_BENCHMARKS["lp"],
+        "ea": ea_list if len(ea_list) == 3 else _FALLBACK_BENCHMARKS["ea"],
+    }
 
 
 # ---- 内置示例（直接流式读取仓库 data/ 下的公开数据集） ----

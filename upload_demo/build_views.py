@@ -56,6 +56,8 @@ try {
   if (__foot && m0.foot) __foot.innerHTML = m0.foot;
   const __exp = document.getElementById('nav-export');
   if (__exp){ __exp.href = '/api/export/' + encodeURIComponent(__id); __exp.style.display = ''; }
+  const __cmp = document.getElementById('nav-compare');
+  if (__cmp) __cmp.style.display = '';
   const __rep = document.getElementById('nav-report');
   if (__rep) __rep.style.display = '';
   const __cln = document.getElementById('nav-clean');
@@ -78,6 +80,7 @@ UPLOAD_NAV_LP = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-structure">02 结构</a>
       <a href="#sec-graph">03 图谱</a>
       <a href="#sec-embed">04 投影</a>
+      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
       <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-clean" href="#" style="display:none">一键清洗导出</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
@@ -92,6 +95,7 @@ UPLOAD_NAV_EA = """<nav class="topnav" aria-label="页面导航">
       <a href="#sec-overview">01 总览</a>
       <a href="#sec-structure">02 特征</a>
       <a href="#sec-graph">03 双图</a>
+      <a class="cmp-pill" id="nav-compare" href="#" style="display:none">与基准库对比</a>
       <a class="cmp-pill" id="nav-report" href="#" style="display:none">体检报告 / LaTeX</a>
       <a class="cmp-pill" id="nav-export" href="#" style="display:none">↓ 导出离线 HTML</a>
     </div>
@@ -272,6 +276,7 @@ LP_EXPLORE_JS = """
       setMsg('已切换至 ' + (j.graph.seed_name || eid) + '（' + (j.graph.nodes ? j.graph.nodes.length : 0) + ' 节点）');
     } catch (e){ setMsg('切换失败：' + e.message); }
   }
+  window.__jumpToSeed = loadSeed;
 
   async function expandNode(eid){
     const existing = (window.__kg && window.__kg.nodes || []).map(n => n.id);
@@ -472,6 +477,36 @@ LP_EXPLORE_JS = """
       preview();
     }
 
+    async function openCompare(){
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典链路预测基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div><div class="m-sum">正在加载基准数据…</div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      const r = await fetch('/api/benchmarks');
+      const j = await r.json();
+      const bms = j.lp || [];
+      const m = B.meta;
+      const tot = m.triples.train + m.triples.valid + m.triples.test;
+      const revLk = (B.diagnostics && B.diagnostics.leakage && B.diagnostics.leakage.available) ? B.diagnostics.leakage.rev_pct : 0;
+      const symObj = (B.diagnostics && B.diagnostics.patterns && B.diagnostics.patterns.counts || []).find(c => c.key === 'sym');
+      const symPct = symObj ? symObj.pct : 0;
+      const cur = {dataset: m.dataset + '（当前）', entities: m.entities, relations: m.relations, triples: tot, avg_degree: m.avg_degree, rev_leak: revLk, sym_pct: symPct, models: '—', self: true};
+      // 找最相似基准（对数规模 + 平均度 + 对称率 + 泄漏率综合距离）
+      let bestBm = bms[0], bestDist = 1e9;
+      bms.forEach(bm => {
+        const d = Math.abs(Math.log10(Math.max(1, cur.avg_degree)) - Math.log10(Math.max(1, bm.avg_degree))) * 1.4
+          + Math.abs(Math.log10(Math.max(1, cur.relations)) - Math.log10(Math.max(1, bm.relations))) * 0.9
+          + Math.abs(cur.sym_pct - bm.sym_pct) / 30 + Math.abs(cur.rev_leak - bm.rev_leak) / 40;
+        if (d < bestDist){ bestDist = d; bestBm = bm; }
+      });
+      const rows = [cur, ...bms].map(x =>
+        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities)}</td><td>${fmt(x.relations)}</td><td>${fmt(x.triples)}</td><td>${Number(x.avg_degree).toFixed(1)}</td><td>${x.rev_leak}%</td><td>${x.sym_pct}%</td></tr>`).join('');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典链路预测基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-sum">结构画像最接近 <b>${esc(bestBm.dataset)}</b>；参考基线建议：<b>${esc(bestBm.models)}</b>。</div>
+        <table class="asym-tbl" style="margin-top:8px"><thead><tr><th>数据集</th><th>实体</th><th>关系</th><th>三元组</th><th>平均度</th><th>逆向泄漏</th><th>对称占比</th></tr></thead><tbody>${rows}</tbody></table>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+    }
+
+    if (el('nav-compare')) el('nav-compare').addEventListener('click', ev => { ev.preventDefault(); openCompare(); });
     if (el('nav-report')) el('nav-report').addEventListener('click', ev => { ev.preventDefault(); openReport('latex'); });
     if (el('nav-clean')) el('nav-clean').addEventListener('click', ev => { ev.preventDefault(); openClean(); });
   })();
@@ -593,6 +628,29 @@ EA_EXPLORE_JS = """
       };
     }
     el('nav-report').addEventListener('click', ev => { ev.preventDefault(); loadEAFmt('latex'); });
+    if (el('nav-compare')) el('nav-compare').addEventListener('click', async ev => {
+      ev.preventDefault();
+      modal.classList.add('open');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典实体对齐基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div><div class="m-sum">正在加载基准数据…</div>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+      const r = await fetch('/api/benchmarks');
+      const j = await r.json();
+      const bms = j.ea || [];
+      const m = B.meta;
+      const cur = {
+        dataset: m.dataset + '（当前）', entities: m.entities, triples: m.rel_triples, pairs: m.align_total,
+        avg_degree: m.avg_degree, name_exact: (B.name_sim && B.name_sim.stats ? B.name_sim.stats.exact : 0),
+        struct_med: (B.struct_sim && B.struct_sim.stats ? B.struct_sim.stats.median : 0), self: true,
+      };
+      const rows = [cur, ...bms].map(x =>
+        `<tr style="${x.self ? 'background:#fdf3e3;font-weight:600' : ''}"><td>${esc(x.dataset)}</td><td>${fmt(x.entities[0])} / ${fmt(x.entities[1])}</td><td>${fmt(x.pairs)}</td><td>${x.avg_degree[0]} / ${x.avg_degree[1]}</td><td>${x.name_exact}%</td><td>${Number(x.struct_med).toFixed(3)}</td></tr>`).join('');
+      const tip = cur.name_exact >= 35 ? '当前数据集名称完全一致率高（强 name bias），评测建议做去名称消融。'
+        : (cur.struct_med < 0.25 ? '1 跳结构同构度偏低，纯 GNN 易受限，建议融合多跳邻域、属性或名称信息。' : '结构同构度较好，适合评测图结构对齐模型（Dual-AMN / RREA / GCN-Align）。');
+      box.innerHTML = `<div class="kg-modal-h"><h3>与经典实体对齐基准横向对比</h3><button class="exp-btn" id="m-close">关闭</button></div>
+        <div class="m-sum">${tip}</div>
+        <table class="asym-tbl" style="margin-top:8px"><thead><tr><th>数据集</th><th>左右实体</th><th>对齐对</th><th>平均度</th><th>名完全一致</th><th>结构同构中位</th></tr></thead><tbody>${rows}</tbody></table>`;
+      box.querySelector('#m-close').onclick = () => modal.classList.remove('open');
+    });
   }
 })();
 """
@@ -617,6 +675,22 @@ def _apply_lp_common(s):
     <svg id="tsne" viewBox="0 0 1120 540" preserveAspectRatio="xMidYMid meet" role="img" aria-label="结构投影散点图"></svg>
     <div class="slegend" id="s-legend"></div>
     <div class="cap" id="cap-scatter"></div>
+  </div>
+  <div class="card" id="err-card" style="display:none;margin-top:18px">
+    <div class="card-head"><span class="t">模型预测错误诊断 · Error Analysis</span><span class="s" id="err-sub"></span></div>
+    <div class="metrics" id="err-kpis" style="margin:8px 0 14px"></div>
+    <div class="grid-2" style="margin-top:8px">
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">按实体度数分桶 MRR</span><span class="s">诊断长尾 / 冷启动性能衰减</span></div>
+        <div id="err-deg-chart"></div>
+      </div>
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">表现最差关系 Top 10</span><span class="s">按 MRR 升序</span></div>
+        <table class="asym-tbl" id="err-rel-tbl"></table>
+      </div>
+    </div>
+    <div class="card-head" style="margin-top:16px"><span class="t" style="font-size:12.5px">典型高排名错误案例（点击跳转子图检查邻域）</span><span class="s">Rank &gt; 10</span></div>
+    <table class="asym-tbl" id="err-cases-tbl"></table>
   </div>
 </section>
 

@@ -417,6 +417,22 @@ __CHIPS__
     <div class="slegend" id="s-legend"></div>
     <div class="cap" id="cap-scatter"></div>
   </div>
+  <div class="card" id="err-card" style="display:none;margin-top:18px">
+    <div class="card-head"><span class="t">模型预测错误诊断 · Error Analysis</span><span class="s" id="err-sub"></span></div>
+    <div class="metrics" id="err-kpis" style="margin:8px 0 14px"></div>
+    <div class="grid-2" style="margin-top:8px">
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">按实体度数分桶 MRR</span><span class="s">诊断长尾 / 冷启动性能衰减</span></div>
+        <div id="err-deg-chart"></div>
+      </div>
+      <div>
+        <div class="card-head"><span class="t" style="font-size:12.5px">表现最差关系 Top 10</span><span class="s">按 MRR 升序</span></div>
+        <table class="asym-tbl" id="err-rel-tbl"></table>
+      </div>
+    </div>
+    <div class="card-head" style="margin-top:16px"><span class="t" style="font-size:12.5px">典型高排名错误案例（点击跳转子图检查邻域）</span><span class="s">Rank &gt; 10</span></div>
+    <table class="asym-tbl" id="err-cases-tbl"></table>
+  </div>
 </section>
 
 <footer>
@@ -1356,6 +1372,75 @@ function hideTip(){ tip.style('opacity', 0); }
 
   // 初始给予一个轻微居中缩放
   svg.call(zoom.transform, d3.zoomIdentity.translate(0, 0).scale(1));
+})();
+
+/* ================= 04b 模型预测错误诊断（可选） ================= */
+(function(){
+  const EA = B.error_analysis;
+  const card = el('err-card');
+  if (!EA || !EA.available || !card) return;
+  card.style.display = '';
+  const ov = EA.overall;
+  if (el('err-sub')) el('err-sub').textContent = `共评估 ${fmt(ov.n)} 条测试预测 · Mean Rank ${ov.mr}`;
+  if (el('err-kpis')) el('err-kpis').innerHTML = [
+    {k: 'MRR', v: ov.mrr.toFixed(4), c: `样本数 ${fmt(ov.n)}`},
+    {k: 'Hits@1', v: ov.h1 + '%', c: 'Rank = 1'},
+    {k: 'Hits@3', v: ov.h3 + '%', c: 'Rank ≤ 3'},
+    {k: 'Hits@10', v: ov.h10 + '%', c: `Mean Rank ${ov.mr}`},
+  ].map(d => `<div class="metric"><div class="k">${d.k}</div><div class="v">${d.v}</div><div class="c">${d.c}</div></div>`).join('');
+
+  // 按度数分桶条形图
+  const degWrap = el('err-deg-chart');
+  if (degWrap){
+    const rows = EA.by_degree || [];
+    const maxM = Math.max(0.05, ...rows.map(r => r.mrr));
+    degWrap.innerHTML = rows.map(r => {
+      const pct = Math.max(2, Math.round(r.mrr / maxM * 100));
+      const col = r.mrr < ov.mrr * 0.65 ? '#B8332A' : (r.mrr < ov.mrr * 0.9 ? '#D97706' : '#0F766E');
+      return `<div style="margin:9px 0">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+          <span><b>${esc(r.bucket)}</b> <span style="color:var(--faint)">(${fmt(r.n)} 条)</span></span>
+          <span class="mono" style="color:var(--ink)">MRR ${r.mrr.toFixed(3)} · H@10 ${r.h10}%</span>
+        </div>
+        <div style="height:10px;background:#ece6da;border-radius:4px;overflow:hidden">
+          <div style="height:100%;width:${r.n ? pct : 0}%;background:${col};border-radius:4px"></div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // 最差关系表
+  const relTbl = el('err-rel-tbl');
+  if (relTbl){
+    const wr = EA.worst_rels || [];
+    relTbl.innerHTML = `<thead><tr><th>关系</th><th>条数</th><th>MRR</th><th>H@1</th><th>H@10</th></tr></thead><tbody>` +
+      (wr.length ? wr.map(r => `<tr><td title="${esc(r.rel)}">${esc(r.gloss)}</td><td class="mono">${fmt(r.n)}</td><td class="mono">${r.mrr.toFixed(3)}</td><td class="mono">${r.h1}%</td><td class="mono">${r.h10}%</td></tr>`).join('')
+        : '<tr><td colspan="5" style="color:var(--faint)">暂无关系统计</td></tr>') + `</tbody>`;
+  }
+
+  // 典型高排名错误案例（点击跳转子图）
+  const caseTbl = el('err-cases-tbl');
+  if (caseTbl){
+    const cs = EA.hard_cases || [];
+    caseTbl.innerHTML = `<thead><tr><th>Rank</th><th>头实体 (度)</th><th>关系</th><th>真值尾实体 (度)</th><th>模型预测 Top-1</th></tr></thead><tbody>` +
+      (cs.length ? cs.map(c => `<tr data-h="${esc(c.h)}" style="cursor:pointer" title="点击在 03 图谱中以该头实体为中心查看邻域">
+        <td class="mono" style="color:#B8332A;font-weight:700">${fmt(c.rank)}</td>
+        <td><b>${esc(c.h_name)}</b> <span style="color:var(--faint);font-size:11px">(${c.dh})</span></td>
+        <td title="${esc(c.r)}">${esc(c.r_gloss)}</td>
+        <td>${esc(c.t_name)} <span style="color:var(--faint);font-size:11px">(${c.dt})</span></td>
+        <td style="color:var(--muted)">${c.pred_name ? esc(c.pred_name) : '—'}</td>
+      </tr>`).join('')
+        : '<tr><td colspan="5" style="color:var(--faint)">所有预测均命中 Top-10，无高排名错误案例。</td></tr>') + `</tbody>`;
+    caseTbl.querySelectorAll('tbody tr[data-h]').forEach(tr => {
+      tr.addEventListener('click', () => {
+        if (typeof window.__jumpToSeed === 'function'){
+          window.__jumpToSeed(tr.dataset.h);
+          const sec = el('sec-graph');
+          if (sec) sec.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+      });
+    });
+  }
 })();
 
 })();

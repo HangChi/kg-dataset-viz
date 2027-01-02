@@ -455,6 +455,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(os.path.join(WEB, "lp.html"))
             if path == "/ea.html":
                 return self.send_file(os.path.join(WEB, "ea.html"))
+            if path == "/api/benchmarks":
+                return self.send_json(A.get_benchmark_profiles())
             if path.startswith("/api/result/"):
                 rid = path[len("/api/result/"):]
                 entry = get_entry(rid)

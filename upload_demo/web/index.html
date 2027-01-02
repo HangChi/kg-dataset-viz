@@ -131,7 +131,7 @@ h1{font-size:clamp(28px, 3.4vw, 38px); line-height:1.16; letter-spacing:-.02em; 
         <button class="btn" id="pick-dir">选择文件夹</button>
         <button class="btn" id="pick-zip">选择 zip</button>
       </div>
-      <input type="file" id="f-files" multiple hidden accept=".txt,.tsv,.csv,.json,.zip,.gz,.nt,.nq">
+      <input type="file" id="f-files" multiple hidden accept=".txt,.tsv,.csv,.json,.zip,.gz,.nt,.nq,.npz">
       <input type="file" id="f-dir" webkitdirectory hidden multiple>
       <input type="file" id="f-zip" accept=".zip" hidden>
     </div>
@@ -203,6 +203,8 @@ const ROLE_LABELS = {
   lp_valid: "链路预测 · valid 三元组",
   lp_test: "链路预测 · test 三元组",
   lp_triples: "链路预测 · 全部三元组（无划分）",
+  lp_emb: "链路预测 · 自定义实体嵌入（emb.npz / .tsv）",
+  lp_preds: "链路预测 · 模型预测结果（h, r, t, rank[, pred]）",
   ea_left: "实体对齐 · 左图三元组",
   ea_right: "实体对齐 · 右图三元组",
   ea_pairs: "实体对齐 · 对齐对（未划分）",
@@ -219,7 +221,7 @@ const ROLE_LABELS = {
   names: "实体名称映射",
   ignore: "忽略此文件"
 };
-const ROLES_LP = ["lp_train", "lp_valid", "lp_test", "lp_triples", "names", "ignore"];
+const ROLES_LP = ["lp_train", "lp_valid", "lp_test", "lp_triples", "lp_emb", "lp_preds", "names", "ignore"];
 const ROLES_EA = ["ea_left", "ea_right", "ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test",
   "ea_ent_left", "ea_ent_right", "ea_rel_left", "ea_rel_right", "ea_attr_left", "ea_attr_right", "ea_trans_left", "names", "ignore"];
 
@@ -301,7 +303,7 @@ if ($("up-cancel")) $("up-cancel").onclick = () => {
 };
 
 /* ---------------- 文件流式上传 ---------------- */
-const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|pdf|ipynb|py|sh|md|log|pkl|npy|npz)$/i;
+const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|pdf|ipynb|py|sh|md|log|pkl|npy)$/i;
 const MAX_FILE = 512 * 1024 * 1024, MAX_FILES = 120;
 
 async function addFiles(list){
