@@ -1160,29 +1160,59 @@ def _load_names(spec):
 
 
 # ==================================================================
-# 实体对齐
+# 实体对齐（流式 int32 编码 + CSR 邻接 + 向量化结构同构度）
 # ==================================================================
 def _new_side():
-    return {"display": {}, "key2id": {}, "name2id": {}, "rel_display": {}, "triples": [], "attrs": collections.defaultdict(list)}
+    return {
+        "e2i": {}, "i2e": [], "disp": [],
+        "r2i": {}, "i2r": [], "rel_disp": [],
+        "key2i": {}, "name2i": {},
+        "hs": array("i"), "rs": array("i"), "ts": array("i"),
+        "attrs": collections.defaultdict(list),
+    }
 
 
-def _side_add_ent(side, tok, disp=None):
-    if tok not in side["display"]:
-        side["display"][tok] = disp if disp is not None else tok
+def _side_intern_ent(side, tok, disp=None):
+    u = side["e2i"].get(tok)
+    if u is None:
+        u = len(side["i2e"])
+        side["e2i"][tok] = u
+        side["i2e"].append(tok)
+        side["disp"].append(disp if disp is not None else tok)
+    elif disp is not None and side["disp"][u] == tok:
+        side["disp"][u] = disp
+    return u
 
 
-def _resolve(side, tok):
-    if tok in side["display"]:
-        return tok
-    n = norm_uri(tok)
-    if n in side["key2id"]:
-        return side["key2id"][n]
-    if n in side["name2id"]:
-        return side["name2id"][n]
+def _side_intern_rel(side, tok, disp=None):
+    ri = side["r2i"].get(tok)
+    if ri is None:
+        ri = len(side["i2r"])
+        side["r2i"][tok] = ri
+        side["i2r"].append(tok)
+        side["rel_disp"].append(disp if disp is not None else tok)
+    elif disp is not None and side["rel_disp"][ri] == tok:
+        side["rel_disp"][ri] = disp
+    return ri
+
+
+def _resolve_int(side, tok):
+    u = side["e2i"].get(tok)
+    if u is not None:
+        return u
+    s = tok.strip()
+    u = side["key2i"].get(s)
+    if u is not None:
+        return u
+    n = norm_uri(s)
+    u = side["key2i"].get(n)
+    if u is not None:
+        return u
+    u = side["name2i"].get(n)
+    if u is not None:
+        return u
     tail = re.split(r"[/#]", n)[-1]
-    if tail in side["name2id"]:
-        return side["name2id"][tail]
-    return None
+    return side["name2i"].get(tail)
 
 
 ATTR_NT_RE = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(.*?)\s*\.\s*$')
@@ -1199,214 +1229,459 @@ def _parse_ea_attrs(spec, side):
             m = ATTR_NT_RE.match(l)
             if m:
                 n += 1
-                eid = _resolve(side, m.group(1))
-                if eid is None:
+                uid = _resolve_int(side, m.group(1))
+                if uid is None:
+                    continue
+                if len(side["attrs"][uid]) >= 8:
                     continue
                 prop = norm_uri(m.group(2))
                 val = m.group(3)
                 val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
                 val = val.replace('\\"', '"').replace("\\n", " ").strip()
-                if len(side["attrs"][eid]) < 8:
-                    side["attrs"][eid].append((prop, ellipsis(val, 120)))
+                side["attrs"][uid].append((prop, ellipsis(val, 120)))
                 continue
             parts = split_fields(l, spec["sep"])
             if len(parts) >= 3:
                 n += 1
-                eid = _resolve(side, parts[0])
-                if eid is None:
+                uid = _resolve_int(side, parts[0])
+                if uid is None:
+                    continue
+                if len(side["attrs"][uid]) >= 8:
                     continue
                 prop = norm_uri(parts[1]) or parts[1]
                 val = " ".join(parts[2:]).strip().strip('"')
-                if len(side["attrs"][eid]) < 8:
-                    side["attrs"][eid].append((prop, ellipsis(val, 120)))
+                side["attrs"][uid].append((prop, ellipsis(val, 120)))
     return n
+
+
+def _stream_ea_triples(spec, side):
+    """流式读取实体对齐单侧三元组直接写入 int32 缓冲区。"""
+    bad = 0
+    sep = spec["sep"]
+    order = spec.get("order")
+    skip_header = bool(spec.get("header"))
+    e2i, i2e, disp = side["e2i"], side["i2e"], side["disp"]
+    r2i, i2r, rdisp = side["r2i"], side["i2r"], side["rel_disp"]
+    hs, rs, ts = side["hs"], side["rs"], side["ts"]
+    e_get, r_get = e2i.get, r2i.get
+
+    with _open_text_iter(spec) as fh:
+        if sep == "\t" and not order:
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                if skip_header:
+                    skip_header = False
+                    continue
+                parts = l.split("\t")
+                if len(parts) != 3:
+                    bad += 1
+                    continue
+                h, r, t = parts[0].strip(), parts[1].strip(), parts[2].strip()
+                if not (h and r and t):
+                    continue
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e); e2i[h] = hi; i2e.append(h); disp.append(h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r); r2i[r] = ri; i2r.append(r); rdisp.append(r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e); e2i[t] = ti; i2e.append(t); disp.append(t)
+                hs.append(hi); rs.append(ri); ts.append(ti)
+        else:
+            for raw in fh:
+                l = raw.rstrip("\r\n")
+                st = l.strip()
+                if not st or st[0] == "#":
+                    continue
+                if skip_header:
+                    skip_header = False
+                    continue
+                parts = split_fields(l, sep)
+                if len(parts) != 3:
+                    bad += 1
+                    continue
+                if order and len(order) == 3:
+                    try:
+                        h, r, t = parts[order[0]], parts[order[1]], parts[order[2]]
+                    except IndexError:
+                        bad += 1
+                        continue
+                else:
+                    h, r, t = parts[0], parts[1], parts[2]
+                if not (h and r and t):
+                    continue
+                hi = e_get(h)
+                if hi is None:
+                    hi = len(i2e); e2i[h] = hi; i2e.append(h); disp.append(h)
+                ri = r_get(r)
+                if ri is None:
+                    ri = len(i2r); r2i[r] = ri; i2r.append(r); rdisp.append(r)
+                ti = e_get(t)
+                if ti is None:
+                    ti = len(i2e); e2i[t] = ti; i2e.append(t); disp.append(t)
+                hs.append(hi); rs.append(ri); ts.append(ti)
+    return bad
+
+
+def _stream_ea_pairs(spec, side_a, side_b, pa_buf, pb_buf):
+    """流式读取对齐对文件并直接映射为两侧 int32 实体 ID。"""
+    bad = 0
+    skipped = 0
+    sep = spec["sep"]
+    order = spec.get("order")
+    skip_header = bool(spec.get("header"))
+    with _open_text_iter(spec) as fh:
+        for raw in fh:
+            l = raw.rstrip("\r\n")
+            st = l.strip()
+            if not st or st[0] == "#":
+                continue
+            if skip_header:
+                skip_header = False
+                continue
+            parts = split_fields(l, sep)
+            if len(parts) != 2:
+                bad += 1
+                continue
+            if order and len(order) == 2:
+                raw_a, raw_b = parts[order[0]], parts[order[1]]
+            else:
+                raw_a, raw_b = parts[0], parts[1]
+            ua = _resolve_int(side_a, raw_a)
+            ub = _resolve_int(side_b, raw_b)
+            if ua is None or ub is None:
+                skipped += 1
+                continue
+            pa_buf.append(ua)
+            pb_buf.append(ub)
+    return bad, skipped
+
+
+def _build_ea_subgraph_csr(
+    sa, sb, max_side,
+    out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel, d1,
+    out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel, d2,
+    a2b, b2a, pair_split_a,
+    i2e1, left_names, i2e2, right_names, rel_disp1, rel_disp2,
+    trans_by_u, attrs_a, attrs_b,
+    desc_prefix, n_align_total,
+):
+    cap_side = max_side + 4
+    l1max = max(10, max_side // 2)
+
+    def build_side_csr(seed_u, o_ptr, o_dst, o_rel, i_ptr, i_dst, i_rel, deg_arr):
+        Ss = {seed_u}
+        byrel = collections.defaultdict(list)
+        for k in range(int(o_ptr[seed_u]), int(o_ptr[seed_u + 1])):
+            o = int(o_dst[k])
+            if o != seed_u:
+                byrel[int(o_rel[k])].append(o)
+        for k in range(int(i_ptr[seed_u]), int(i_ptr[seed_u + 1])):
+            o = int(i_dst[k])
+            if o != seed_u:
+                byrel[int(i_rel[k])].append(o)
+        l1 = []
+        for r_i, lst in byrel.items():
+            uniq = set(lst)
+            non_hub = [x for x in uniq if int(deg_arr[x]) <= 300]
+            pool = non_hub if non_hub else list(uniq)
+            l1 += sorted(pool, key=lambda x: -int(deg_arr[x]))[:3]
+        l1 = sorted(set(l1), key=lambda x: -int(deg_arr[x]))[:l1max]
+        Ss.update(l1)
+        cand = collections.Counter()
+        for o in l1:
+            for k in range(int(o_ptr[o]), int(o_ptr[o + 1])):
+                x = int(o_dst[k])
+                if x not in Ss and x != seed_u and int(deg_arr[x]) <= 300:
+                    cand[x] += 1
+            for k in range(int(i_ptr[o]), int(i_ptr[o + 1])):
+                x = int(i_dst[k])
+                if x not in Ss and x != seed_u and int(deg_arr[x]) <= 300:
+                    cand[x] += 1
+        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(deg_arr[kv[0]])))[: max(0, max_side - len(Ss))]]
+        Ss.update(l2)
+        return Ss
+
+    S1 = build_side_csr(sa, out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel, d1)
+    S2 = build_side_csr(sb, out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel, d2)
+
+    for _ in range(2):
+        for a in list(S1):
+            b = int(a2b[a])
+            if b >= 0 and b not in S2 and len(S2) < cap_side:
+                S2.add(b)
+        for b in list(S2):
+            a = int(b2a[b])
+            if a >= 0 and a not in S1 and len(S1) < cap_side:
+                S1.add(a)
+
+    def induced_csr(Ss, o_ptr, o_dst, o_rel, rdisp):
+        pe = collections.OrderedDict()
+        for u in Ss:
+            for k in range(int(o_ptr[u]), int(o_ptr[u + 1])):
+                v = int(o_dst[k])
+                if v in Ss and u != v:
+                    key = (u, v) if u < v else (v, u)
+                    pe.setdefault(key, []).append((u, int(o_rel[k]), v))
+        merged = []
+        for ts in pe.values():
+            seen_t, uniq = set(), []
+            for x in ts:
+                if x not in seen_t:
+                    seen_t.add(x)
+                    uniq.append(x)
+            h0, r0, t0 = uniq[0]
+            rels = [{"r": _short_rel(rdisp[rr]), "full": rdisp[rr], "dir": 1 if hh == h0 else -1} for hh, rr, tt in uniq]
+            merged.append((h0, r0, t0, rels))
+        return merged
+
+    E1 = induced_csr(S1, out1_ptr, out1_dst, out1_rel, rel_disp1)
+    E2 = induced_csr(S2, out2_ptr, out2_dst, out2_rel, rel_disp2)
+
+    sd1, sd2 = collections.Counter(), collections.Counter()
+    for h, r, t, _ in E1:
+        sd1[h] += 1; sd1[t] += 1
+    for h, r, t, _ in E2:
+        sd2[h] += 1; sd2[t] += 1
+
+    orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], left_names[x]))
+    orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], right_names[x]))
+    Aidx = {u: i for i, u in enumerate(orderA)}
+    nodes = []
+    for u in orderA:
+        d = sd1[u]
+        eid_s = i2e1[u]
+        nd = {"id": f"A{eid_s}", "eid": eid_s, "n": left_names[u], "s": "A", "d": d, "g": int(d1[u]),
+              "r": 13.0 if u == sa else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
+              "lbl": (u == sa) or (d >= 3), "attrs": [[pk, v] for pk, v in attrs_a.get(u, ())[:8]], "desc": ""}
+        alt = trans_by_u.get(u)
+        if alt and alt != nd["n"]:
+            nd["alt"] = alt
+        nodes.append(nd)
+    off = len(nodes)
+    Bidx = {}
+    for j, u in enumerate(orderB):
+        d = sd2[u]
+        eid_s = i2e2[u]
+        nodes.append({"id": f"B{eid_s}", "eid": eid_s, "n": right_names[u], "s": "B", "d": d, "g": int(d2[u]),
+                      "r": 13.0 if u == sb else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
+                      "lbl": (u == sb) or (d >= 3), "attrs": [[pk, v] for pk, v in attrs_b.get(u, ())[:8]], "desc": ""})
+        Bidx[u] = off + j
+
+    sp_names = ("train", "valid", "test")
+    align = []
+    for u, i in Aidx.items():
+        b = int(a2b[u])
+        if b >= 0 and b in Bidx:
+            sp_c = int(pair_split_a[u])
+            sp_lbl = sp_names[sp_c] if 0 <= sp_c <= 2 else "test"
+            align.append({"a": i, "b": Bidx[b], "main": bool(u == sa and b == sb), "split": sp_lbl})
+    for a in align:
+        nodes[a["a"]]["al"] = a["b"]
+        nodes[a["b"]]["al"] = a["a"]
+
+    links = []
+    for h, r, t, rels in E1:
+        nm = rel_disp1[r]
+        links.append({"s": Aidx[h], "t": Aidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
+    for h, r, t, rels in E2:
+        nm = rel_disp2[r]
+        links.append({"s": Bidx[h], "t": Bidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
+
+    la, lb = left_names[sa], right_names[sb]
+    desc = (f"{desc_prefix}：<b>{html.escape(la)}</b> ↔ <b>{html.escape(lb)}</b>。"
+            f"左图 <b>{len(S1)}</b> 实体 / <b>{len(E1)}</b> 边，右图 <b>{len(S2)}</b> 实体 / <b>{len(E2)}</b> 边，"
+            f"视野内含 <b>{len(align)}</b> 条对齐链接（绿色虚线，其中粗线是种子对）。")
+    return {"nodes": nodes, "links": links, "align": align, "desc": desc,
+            "seedA": i2e1[sa], "seedB": i2e2[sb], "n_align_total": n_align_total}
 
 
 def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
     S = {"A": _new_side(), "B": _new_side()}
-    pairs = {"train": [], "valid": [], "test": []}
     pairs_unlabeled = False
     trans = {}
     names = {}
     bad_rows = 0
     skipped_pairs = 0
     attr_specs = []
+    pair_specs = []
+    triple_specs = []
     attr_counts = {"A": 0, "B": 0}
 
+    # 第一遍：先加载实体/关系词表、名称映射与译名，保证解析顺序无关
     for s in specs:
         role = s["role"]
         if role == "ignore":
             continue
         if role in ("ea_attr_left", "ea_attr_right"):
             attr_specs.append(("A" if role.endswith("left") else "B", s))
-            continue
-        if role == "names":
+        elif role == "names":
             names.update(_load_names(s))
-            continue
-        if role == "ea_trans_left":
+        elif role == "ea_trans_left":
             trans.update(_load_trans(s))
-            continue
-        if role in ("ea_ent_left", "ea_ent_right"):
+        elif role in ("ea_ent_left", "ea_ent_right"):
             side = S["A" if role.endswith("left") else "B"]
             rows, nb = _iter_rows(s, 2)
             bad_rows += nb
             for tok, uri in rows:
-                disp = norm_uri(uri)
-                _side_add_ent(side, tok, disp or tok)
-                side["key2id"][norm_uri(uri)] = tok
-                side["key2id"][uri.strip()] = tok
-                side["name2id"][disp] = tok
-            continue
-        if role in ("ea_rel_left", "ea_rel_right"):
+                n_uri = norm_uri(uri)
+                disp = n_uri or tok
+                u = _side_intern_ent(side, tok, disp)
+                side["key2i"][n_uri] = u
+                side["key2i"][uri.strip()] = u
+                side["name2i"][disp] = u
+        elif role in ("ea_rel_left", "ea_rel_right"):
             side = S["A" if role.endswith("left") else "B"]
             rows, nb = _iter_rows(s, 2)
             bad_rows += nb
             for tok, uri in rows:
-                side["rel_display"][tok] = norm_uri(uri) or tok
-            continue
-        if role in ("ea_left", "ea_right"):
-            side = S["A" if role.endswith("left") else "B"]
-            rows, nb = _iter_rows(s, 3)
-            bad_rows += nb
-            for h, r, t in rows:
-                if not (h and r and t):
-                    continue
-                side["triples"].append((h, r, t))
-                _side_add_ent(side, h)
-                _side_add_ent(side, t)
-                side["rel_display"].setdefault(r, r)
-            continue
-        if role in ("ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test"):
-            rows, nb = _iter_rows(s, 2)
-            bad_rows += nb
+                _side_intern_rel(side, tok, norm_uri(uri) or tok)
+        elif role in ("ea_left", "ea_right"):
+            triple_specs.append(("A" if role == "ea_left" else "B", s))
+        elif role in ("ea_pairs", "ea_links_train", "ea_links_valid", "ea_links_test"):
             sp = role.split("_")[-1] if role != "ea_pairs" else "train"
             if role == "ea_pairs":
                 pairs_unlabeled = True
-            pairs[sp].extend(rows)
-            continue
+            pair_specs.append((sp, s))
+
+    # 第二遍：流式读取左右图三元组为紧凑 int32 数组
+    for sk, s in triple_specs:
+        bad_rows += _stream_ea_triples(s, S[sk])
 
     for side in S.values():
-        for tok, nm in names.items():
-            if tok in side["display"]:
-                side["display"][tok] = nm
+        if names:
+            for tok, nm in names.items():
+                u = side["e2i"].get(tok)
+                if u is not None:
+                    side["disp"][u] = nm
 
-    for sk, sp in attr_specs:
-        attr_counts[sk] += _parse_ea_attrs(sp, S[sk])
+    # 流式解析属性三元组
+    for sk, sp_s in attr_specs:
+        attr_counts[sk] += _parse_ea_attrs(sp_s, S[sk])
 
-    if not S["A"]["triples"] or not S["B"]["triples"]:
+    TR1 = _arrays_to_hrt(S["A"]["hs"], S["A"]["rs"], S["A"]["ts"])
+    TR2 = _arrays_to_hrt(S["B"]["hs"], S["B"]["rs"], S["B"]["ts"])
+    S["A"]["hs"] = S["A"]["rs"] = S["A"]["ts"] = None
+    S["B"]["hs"] = S["B"]["rs"] = S["B"]["ts"] = None
+
+    if len(TR1) == 0 or len(TR2) == 0:
         raise AnalyzeError("实体对齐需要左图、右图各至少一个三元组文件（每行 h、r、t）。")
 
-    # 对齐对解析
-    a2b, b2a = {}, {}
-    pair_rows = {"train": [], "valid": [], "test": []}
-    for sp in ("train", "valid", "test"):
-        for raw_a, raw_b in pairs[sp]:
-            a = _resolve(S["A"], raw_a)
-            b = _resolve(S["B"], raw_b)
-            if a is None or b is None:
-                skipped_pairs += 1
-                continue
-            pair_rows[sp].append((a, b))
-            a2b[a] = b
-            b2a[b] = a
-    all_pairs = pair_rows["train"] + pair_rows["valid"] + pair_rows["test"]
-    if not all_pairs:
+    NE1, NE2 = len(S["A"]["i2e"]), len(S["B"]["i2e"])
+    NR1, NR2 = len(S["A"]["i2r"]), len(S["B"]["i2r"])
+
+    # 流式解析对齐对
+    pair_bufs = {"train": (array("i"), array("i")), "valid": (array("i"), array("i")), "test": (array("i"), array("i"))}
+    for sp, s in pair_specs:
+        pa_b, pb_b = pair_bufs[sp]
+        nb, skp = _stream_ea_pairs(s, S["A"], S["B"], pa_b, pb_b)
+        bad_rows += nb
+        skipped_pairs += skp
+
+    # 释放仅用于 URI 解析的临时映射
+    S["A"]["key2i"].clear(); S["A"]["name2i"].clear()
+    S["B"]["key2i"].clear(); S["B"]["name2i"].clear()
+
+    def _pair_arr(pa_b, pb_b):
+        n = len(pa_b)
+        if n == 0:
+            return np.empty((0, 2), dtype=np.int32)
+        a = np.empty((n, 2), dtype=np.int32)
+        a[:, 0] = np.frombuffer(pa_b, dtype=np.int32)
+        a[:, 1] = np.frombuffer(pb_b, dtype=np.int32)
+        return a
+
+    P_TR = _pair_arr(*pair_bufs["train"])
+    P_VA = _pair_arr(*pair_bufs["valid"])
+    P_TE = _pair_arr(*pair_bufs["test"])
+    pair_bufs.clear()
+
+    non_empty_p = [p for p in (P_TR, P_VA, P_TE) if len(p)]
+    if not non_empty_p:
         raise AnalyzeError("没有可用的对齐对：请上传每行两个 id / 名称的对齐文件（如 train_links、pairs.txt）。")
-    if pairs_unlabeled:
-        pair_rows["train"] = all_pairs
+    ALL_P = np.vstack(non_empty_p)
+    if pairs_unlabeled and len(P_VA) == 0 and len(P_TE) == 0:
+        P_TR = ALL_P
 
-    def ename(side):
-        return lambda e: side["display"].get(e, e)
+    a2b = np.full(NE1, -1, dtype=np.int32)
+    b2a = np.full(NE2, -1, dtype=np.int32)
+    pair_split_a = np.full(NE1, -1, dtype=np.int8)
+    for sp_code, p_arr in ((0, P_TR), (1, P_VA), (2, P_TE)):
+        if len(p_arr):
+            a2b[p_arr[:, 0]] = p_arr[:, 1]
+            b2a[p_arr[:, 1]] = p_arr[:, 0]
+            pair_split_a[p_arr[:, 0]] = sp_code
 
-    # 度数
-    def degrees(side):
-        d = collections.Counter()
-        for h, r, t in side["triples"]:
-            d[h] += 1
-            d[t] += 1
-        for e in side["display"]:
-            d.setdefault(e, 0)
-        return d
+    # 度数（向量化）
+    d1 = (np.bincount(TR1[:, 0], minlength=NE1) + np.bincount(TR1[:, 2], minlength=NE1)).astype(np.int32)
+    d2 = (np.bincount(TR2[:, 0], minlength=NE2) + np.bincount(TR2[:, 2], minlength=NE2)).astype(np.int32)
 
-    d1, d2 = degrees(S["A"]), degrees(S["B"])
-    ent1 = sorted(S["A"]["display"].keys())
-    ent2 = sorted(S["B"]["display"].keys())
-    tr1, tr2 = S["A"]["triples"], S["B"]["triples"]
-
-    # 结构同构度（邻居对齐重叠率）与对齐/未对齐度数偏差
-    nbr1 = collections.defaultdict(set)
-    for h, r, t in tr1:
-        if h != t:
-            nbr1[h].add(t)
-            nbr1[t].add(h)
-    nbr2 = collections.defaultdict(set)
-    for h, r, t in tr2:
-        if h != t:
-            nbr2[h].add(t)
-            nbr2[t].add(h)
-    sjs = []
-    for a, b in all_pairs:
-        n1, n2 = nbr1[a], nbr2[b]
-        m_cnt = sum(1 for u in n1 if a2b.get(u) in n2)
-        u_tot = len(n1) + len(n2) - m_cnt
-        sjs.append(m_cnt / u_tot if u_tot > 0 else 0.0)
-    sjs_sorted = sorted(sjs)
-    shist = [0] * 10
-    for j in sjs:
-        shist[min(9, int(j * 10))] += 1
-    struct_stats = {
-        "n": len(sjs),
-        "median": round(sjs_sorted[len(sjs) // 2], 3) if sjs else 0.0,
-        "mean": round(sum(sjs) / len(sjs), 3) if sjs else 0.0,
-        "zero_pct": round(100 * sum(1 for j in sjs if j <= 1e-9) / len(sjs), 1) if sjs else 0.0,
-        "ge30": round(100 * sum(1 for j in sjs if j >= 0.3) / len(sjs), 1) if sjs else 0.0,
-    }
-    al1_set, al2_set = set(a2b.keys()), set(b2a.keys())
-    un1_ents = [e for e in ent1 if e not in al1_set]
-    un2_ents = [e for e in ent2 if e not in al2_set]
+    # 结构同构度（CSR + int32 向量化）与对齐/未对齐度数偏差
+    shist, struct_stats = compute_ea_struct_sim_vec(TR1, TR2, NE1, NE2, ALL_P)
+    al1_m = a2b >= 0
+    al2_m = b2a >= 0
+    un1_m = ~al1_m
+    un2_m = ~al2_m
     aligned_avg_deg = [
-        round(sum(d1[e] for e in al1_set) / max(1, len(al1_set)), 2),
-        round(sum(d2[e] for e in al2_set) / max(1, len(al2_set)), 2),
+        round(float(d1[al1_m].mean()), 2) if al1_m.any() else 0.0,
+        round(float(d2[al2_m].mean()), 2) if al2_m.any() else 0.0,
     ]
     unaligned_avg_deg = [
-        round(sum(d1[e] for e in un1_ents) / max(1, len(un1_ents)), 2) if un1_ents else 0.0,
-        round(sum(d2[e] for e in un2_ents) / max(1, len(un2_ents)), 2) if un2_ents else 0.0,
+        round(float(d1[un1_m].mean()), 2) if un1_m.any() else 0.0,
+        round(float(d2[un2_m].mean()), 2) if un2_m.any() else 0.0,
     ]
 
     # 关系频次
-    def top_rels(side, k=8):
-        cnt = collections.Counter(r for h, r, t in side["triples"])
-        out = []
-        for r, n in cnt.most_common(k):
-            nm = side["rel_display"].get(r, r)
-            out.append({"rel": nm, "gloss": _short_rel(nm, 18), "n": n})
-        return out
+    def top_rels_vec(tr_arr, rdisp, nr, k=8):
+        if len(tr_arr) == 0 or nr == 0:
+            return []
+        cnt = np.bincount(tr_arr[:, 1], minlength=nr)
+        idx = np.argsort(-cnt, kind="stable")[:k]
+        return [{"rel": rdisp[ri], "gloss": _short_rel(rdisp[ri], 18), "n": int(cnt[ri])} for ri in idx.tolist() if cnt[ri] > 0]
 
-    top1, top2 = top_rels(S["A"]), top_rels(S["B"])
+    top1 = top_rels_vec(TR1, S["A"]["rel_disp"], NR1)
+    top2 = top_rels_vec(TR2, S["B"]["rel_disp"], NR2)
 
-    # 名称相似度
-    left_names = {e: (trans.get(e) or S["A"]["display"].get(e, e)) for e in ent1}
-    right_names = {e: S["B"]["display"].get(e, e) for e in ent2}
-    def name_like(s):
-        return bool(re.search(r"[A-Za-z\u00c0-\u024f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]", s or ""))
-    left_readable = sum(1 for e in ent1 if name_like(left_names[e])) / max(1, len(ent1))
-    right_readable = sum(1 for e in ent2 if name_like(right_names[e])) / max(1, len(ent2))
+    # 名称列表 & 译名映射（按 int ID）
+    i2e1, i2e2 = S["A"]["i2e"], S["B"]["i2e"]
+    disp1, disp2 = S["A"]["disp"], S["B"]["disp"]
+    trans_by_u = {}
+    if trans:
+        e2i1 = S["A"]["e2i"]
+        for tok, tv in trans.items():
+            u = e2i1.get(tok)
+            if u is not None and tv:
+                trans_by_u[u] = tv
+    left_names = [trans_by_u.get(u) or disp1[u] for u in range(NE1)]
+    right_names = disp2
+
+    name_re = re.compile(r"[A-Za-z\u00c0-\u024f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+    chk1 = min(NE1, 20000)
+    chk2 = min(NE2, 20000)
+    left_readable = sum(1 for u in range(chk1) if name_re.search(left_names[u] or "")) / max(1, chk1)
+    right_readable = sum(1 for u in range(chk2) if name_re.search(right_names[u] or "")) / max(1, chk2)
     available = left_readable > 0.2 and right_readable > 0.2
+
     hist = [0] * 10
     stats = {"n": 0, "median": 0, "exact": 0, "ge50": 0}
     if available:
-        js = []
-        for a, b in all_pairs:
-            la = left_names.get(a, a)
-            rb = right_names.get(b, b)
-            js.append(jaccard(la, rb))
+        if len(ALL_P) > 200_000:
+            rng_p = np.random.default_rng(7)
+            p_eval = ALL_P[rng_p.choice(len(ALL_P), 100_000, replace=False)]
+        else:
+            p_eval = ALL_P
+        js = [jaccard(left_names[a], right_names[b]) for a, b in p_eval.tolist()]
         for j in js:
             hist[min(9, int(j * 10))] += 1
         srt = sorted(js)
         stats = {"n": len(js), "median": round(srt[len(js) // 2], 3),
                  "exact": round(100 * sum(1 for j in js if j >= 0.999) / len(js), 1),
                  "ge50": round(100 * sum(1 for j in js if j >= 0.5) / len(js), 1)}
-    if available:
         sim_cap = ("把左图实体名（有译名则用译名）与右图实体名都切成小写词元，算集合 Jaccard。"
                    f"最右端深绿色柱是<b>名称完全一致</b>的对齐对（{stats['exact']}%）——不做任何结构学习、只比名字就能命中这么多，"
                    "这就是实体对齐里常说的 <b>name bias</b>；评估时若只报总体 Hits@1，会高估模型「真的理解结构」的能力。")
@@ -1416,224 +1691,98 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
         sim_note = "两侧实体名看起来是纯编号 / ID，无法比较字面相似度；上传包含实体名的 names.json 或 ent_ids 映射后再看这一项。"
 
     # 度数散点
-    rng = random.Random(7)
-    sample_pairs = rng.sample(all_pairs, min(700, len(all_pairs)))
-    deg_scatter = [{"x": d1.get(a, 0), "y": d2.get(b, 0), "a": left_names.get(a, a), "b": right_names.get(b, b)} for a, b in sample_pairs]
+    rng_np = np.random.default_rng(7)
+    n_sc = min(700, len(ALL_P))
+    sc_idx = rng_np.choice(len(ALL_P), n_sc, replace=False) if len(ALL_P) > n_sc else np.arange(len(ALL_P))
+    deg_scatter = [{"x": int(d1[a]), "y": int(d2[b]), "a": left_names[a], "b": right_names[b]} for a, b in ALL_P[sc_idx].tolist()]
 
     # 样例对齐对
-    src_pairs = pair_rows["test"] if pair_rows["test"] else all_pairs
+    src_p = P_TE if len(P_TE) else ALL_P
+    p_deg_sum = d1[src_p[:, 0]] + d2[src_p[:, 1]]
+    top_k = min(24, len(src_p))
+    top_p_idx = np.argpartition(-p_deg_sum, top_k - 1)[:top_k] if len(src_p) > top_k else np.arange(len(src_p))
+    top_p_idx = top_p_idx[np.argsort(-p_deg_sum[top_p_idx])]
+    step = max(1, len(top_p_idx) // 8)
+    examples = [
+        {"a": left_names[int(src_p[pi, 0])], "b": right_names[int(src_p[pi, 1])],
+         "da": int(d1[src_p[pi, 0]]), "db": int(d2[src_p[pi, 1]]),
+         "j": round(jaccard(left_names[int(src_p[pi, 0])], right_names[int(src_p[pi, 1])]), 2) if available else 0.0}
+        for pi in top_p_idx[::step][:8].tolist()
+    ]
 
-    def sample_rows(ps, k=8):
-        cand = sorted(ps, key=lambda p: -(d1.get(p[0], 0) + d2.get(p[1], 0)))[: k * 3]
-        step = max(1, len(cand) // k)
-        out = []
-        for a, b in cand[::step][:k]:
-            out.append({"a": left_names.get(a, a), "b": right_names.get(b, b), "da": d1.get(a, 0), "db": d2.get(b, 0),
-                        "j": round(jaccard(left_names.get(a, a), right_names.get(b, b)), 2) if available else 0.0})
-        return out
+    # ---------- 双图 CSR & 初始双图子图 ----------
+    out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel = build_csr(TR1, NE1)
+    out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel = build_csr(TR2, NE2)
+    n_tr1, n_tr2 = len(TR1), len(TR2)
+    del TR1, TR2
 
-    examples = sample_rows(src_pairs, 8)
-
-    # ---------- 双图子图 ----------
-    def nbr_maps(triples):
-        out_e, in_e = collections.defaultdict(list), collections.defaultdict(list)
-        for h, r, t in triples:
-            out_e[h].append((r, t))
-            in_e[t].append((r, h))
-        return out_e, in_e
-
-    out_e1, in_e1 = nbr_maps(tr1)
-    out_e2, in_e2 = nbr_maps(tr2)
-
-    def nbrs(e, out_e, in_e):
-        return [(r, t) for r, t in out_e.get(e, [])] + [(r, h) for r, h in in_e.get(e, [])]
-
-    MAX_SIDE, CAP_SIDE = 18, 22
-
-    def build_side(seed, out_e, in_e, triples, deg, ents, max_nodes=MAX_SIDE, hub_cap=300, l1max=10):
-        Ss = {seed}
-        byrel = collections.defaultdict(list)
-        for r, o in nbrs(seed, out_e, in_e):
-            if o != seed and deg.get(o, 0) <= hub_cap:
-                byrel[r].append(o)
-        l1 = []
-        for r, lst in byrel.items():
-            l1 += sorted(set(lst), key=lambda x: -deg.get(x, 0))[:3]
-        l1 = sorted(set(l1), key=lambda x: -deg.get(x, 0))[:l1max]
-        Ss.update(l1)
-        cand = collections.Counter()
-        for o in l1:
-            for r, x in nbrs(o, out_e, in_e):
-                if x not in Ss and x != seed and deg.get(x, 0) <= hub_cap:
-                    cand[x] += 1
-        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: max(0, max_nodes - len(Ss))]]
-        Ss.update(l2)
-        pe = {}
-        for h, r, t in triples:
-            if h in Ss and t in Ss and h != t:
-                k = (h, t) if h < t else (t, h)
-                if k not in pe:
-                    pe[k] = (h, r, t)
-        return Ss, list(pe.values())
-
-    # 选种子：优先两侧度数都在 6~80 的对，取 min 最大
-    cand_pairs = [p for p in all_pairs if 6 <= min(d1.get(p[0], 0), d2.get(p[1], 0)) <= 80]
-    if cand_pairs:
-        sa, sb = max(cand_pairs, key=lambda p: (min(d1.get(p[0], 0), d2.get(p[1], 0)), -(d1.get(p[0], 0) + d2.get(p[1], 0))))
+    min_d = np.minimum(d1[ALL_P[:, 0]], d2[ALL_P[:, 1]])
+    sum_d = d1[ALL_P[:, 0]] + d2[ALL_P[:, 1]]
+    cand_m = (min_d >= 6) & (min_d <= 80)
+    if cand_m.any():
+        c_idx = np.where(cand_m)[0]
+        # 优先 min_d 最大，其次 sum_d 较小
+        best_pos = int(c_idx[np.lexsort((sum_d[c_idx], -min_d[c_idx]))[0]])
     else:
-        sa, sb = max(all_pairs, key=lambda p: min(d1.get(p[0], 0), d2.get(p[1], 0)))
+        best_pos = int(np.argmax(min_d))
+    sa, sb = int(ALL_P[best_pos, 0]), int(ALL_P[best_pos, 1])
 
-    S1, E1 = build_side(sa, out_e1, in_e1, tr1, d1, ent1)
-    S2, E2 = build_side(sb, out_e2, in_e2, tr2, d2, ent2)
+    n_pairs = len(ALL_P)
+    n_p_tr, n_p_va, n_p_te = len(P_TR), len(P_VA), len(P_TE)
+    del ALL_P, P_TR, P_VA, P_TE
 
-    def rlab(side_key, tok):
-        rd = S[side_key]["rel_display"]
-        if tok in rd:
-            nm = rd[tok]
-            return _short_rel(nm), nm
-        return _short_rel(tok), tok
+    graph = _build_ea_subgraph_csr(
+        sa, sb, 18,
+        out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel, d1,
+        out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel, d2,
+        a2b, b2a, pair_split_a,
+        i2e1, left_names, i2e2, right_names, S["A"]["rel_disp"], S["B"]["rel_disp"],
+        trans_by_u, S["A"]["attrs"], S["B"]["attrs"],
+        "种子对齐对（按两侧度数适中的对齐对自动选出）", n_pairs,
+    )
 
-    def side_edges(Ss, triples, side_key):
-        pe = collections.OrderedDict()
-        for h, r, t in triples:
-            if h in Ss and t in Ss and h != t:
-                k = (h, t) if h < t else (t, h)
-                pe.setdefault(k, []).append((h, r, t))
-        merged = []
-        for ts in pe.values():
-            seen_t = set()
-            uniq = []
-            for x in ts:
-                if x not in seen_t:
-                    seen_t.add(x)
-                    uniq.append(x)
-            h0, r0, t0 = uniq[0]
-            rels = []
-            for h, r, t in uniq:
-                rl, full = rlab(side_key, r)
-                rels.append({"r": rl, "full": full, "dir": 1 if h == h0 else -1})
-            merged.append((h0, r0, t0, rels))
-        return merged
-
-    for _ in range(2):
-        for a in list(S1):
-            b = a2b.get(a)
-            if b is not None and b not in S2 and len(S2) < CAP_SIDE:
-                S2.add(b)
-        for b in list(S2):
-            a = b2a.get(b)
-            if a is not None and a not in S1 and len(S1) < CAP_SIDE:
-                S1.add(a)
-    E1, E2 = side_edges(S1, tr1, "A"), side_edges(S2, tr2, "B")
-
-    sd1 = collections.Counter()
-    for h, r, t, _ in E1:
-        sd1[h] += 1
-        sd1[t] += 1
-    sd2 = collections.Counter()
-    for h, r, t, _ in E2:
-        sd2[h] += 1
-        sd2[t] += 1
-    for e in S1:
-        sd1.setdefault(e, 0)
-    for e in S2:
-        sd2.setdefault(e, 0)
-
-    def mk_node(e, side, seed, subdeg, gdeg, disp):
-        d = subdeg[e]
-        g = gdeg.get(e, 0)
-        r = 13.0 if e == seed else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1)
-        attrs_list = [[pk, val] for pk, val in S[side]["attrs"].get(e, [])[:8]]
-        return {"id": f"{side}{e}", "eid": e, "n": disp.get(e, e), "s": side, "d": d, "g": g, "r": r,
-                "lbl": (e == seed) or (d >= 3), "attrs": attrs_list, "desc": ""}
-
-    orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], left_names.get(x, x)))
-    orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], right_names.get(x, x)))
-    Aidx = {e: i for i, e in enumerate(orderA)}
-    nodes = []
-    for e in orderA:
-        nd = mk_node(e, "A", sa, sd1, d1, left_names)
-        if e in trans and trans[e] and trans[e] != nd["n"]:
-            nd["alt"] = trans[e]
-        nodes.append(nd)
-    off = len(nodes)
-    Bidx = {}
-    for j, e in enumerate(orderB):
-        nodes.append(mk_node(e, "B", sb, sd2, d2, right_names))
-        Bidx[e] = off + j
-
-    align = []
-    train_set = set(pair_rows["train"])
-    valid_set = set(pair_rows["valid"])
-    for e, i in Aidx.items():
-        b = a2b.get(e)
-        if b is not None and b in Bidx:
-            align.append({"a": i, "b": Bidx[b], "main": bool(e == sa and b == sb),
-                          "split": "train" if (e, b) in train_set else ("valid" if (e, b) in valid_set else "test")})
-    for a in align:
-        nodes[a["a"]]["al"] = a["b"]
-        nodes[a["b"]]["al"] = a["a"]
-
-    links = []
-    for h, r, t, rels in E1:
-        rl, full = rlab("A", r)
-        links.append({"s": Aidx[h], "t": Aidx[t], "r": rl, "full": full, "rels": rels})
-    for h, r, t, rels in E2:
-        rl, full = rlab("B", r)
-        links.append({"s": Bidx[h], "t": Bidx[t], "r": rl, "full": full, "rels": rels})
-
-    la, lb = left_names.get(sa, sa), right_names.get(sb, sb)
+    la, lb = left_names[sa], right_names[sb]
     ds_esc = html.escape(dataset_name)
-    graph_desc = (f"种子对齐对：<b>{html.escape(la)}</b> ↔ <b>{html.escape(lb)}</b>（按两侧度数适中的对齐对自动选出）。左图取 2 跳邻域 <b>{len(S1)}</b> 个实体 / "
-                  f"<b>{len(E1)}</b> 条关系三元组，右图取 <b>{len(S2)}</b> 个实体 / <b>{len(E2)}</b> 条三元组；"
-                  f"两侧子图内共有 <b>{len(align)}</b> 组对齐对落在视野里（绿色虚线，其中粗线是种子对）。")
-
-    def ccdf_side(d, ents):
-        return _ccdf(d, ents, max_points=300)
-
-    n_pairs = len(all_pairs)
-    split_summary = "train {:,} / valid {:,} / test {:,}".format(len(pair_rows["train"]), len(pair_rows["valid"]), len(pair_rows["test"])) + (
-        "（未划分，全部记为 train）" if pairs_unlabeled and not (pair_rows["valid"] or pair_rows["test"]) else "")
-    if pairs_unlabeled and not (pair_rows["valid"] or pair_rows["test"]):
-        split_txt = f"train {n_pairs:,} · valid 0 · test 0（未提供划分，全部对齐对按 train 统计）"
+    split_summary = "train {:,} / valid {:,} / test {:,}".format(n_p_tr, n_p_va, n_p_te) + (
+        "（未划分，全部记为 train）" if pairs_unlabeled and not (n_p_va or n_p_te) else "")
+    if pairs_unlabeled and not (n_p_va or n_p_te):
         pair_cap = ("对齐对是<b>两张图之间的 1-1 映射</b>：每一对 (e<sub>左</sub>, e<sub>右</sub>) 指向现实中的同一个对象。"
                     f"上传的文件没有区分 train / valid / test，demo 把全部 <b>{n_pairs:,}</b> 组对齐对都记为训练集；"
-                    f"对齐实体覆盖左图 <b>{round(100 * n_pairs / max(1, len(ent1)), 1)}%</b>、右图 <b>{round(100 * n_pairs / max(1, len(ent2)), 1)}%</b>。")
+                    f"对齐实体覆盖左图 <b>{round(100 * n_pairs / max(1, NE1), 1)}%</b>、右图 <b>{round(100 * n_pairs / max(1, NE2), 1)}%</b>。")
     else:
-        split_txt = "train {:,} · valid {:,} · test {:,}".format(len(pair_rows["train"]), len(pair_rows["valid"]), len(pair_rows["test"]))
         pair_cap = ("对齐对是<b>两张图之间的 1-1 映射</b>：每一对 (e<sub>左</sub>, e<sub>右</sub>) 指向现实中的同一个对象。"
                     "训练用 train 对齐对做监督，valid 调参，test 评测（报告 Hits@1 / MRR）。"
-                    f"对齐实体覆盖左图 <b>{round(100 * n_pairs / max(1, len(ent1)), 1)}%</b>、右图 <b>{round(100 * n_pairs / max(1, len(ent2)), 1)}%</b>——其余实体没有对齐标注，是「未标注」而非「一定不对齐」。")
+                    f"对齐实体覆盖左图 <b>{round(100 * n_pairs / max(1, NE1), 1)}%</b>、右图 <b>{round(100 * n_pairs / max(1, NE2), 1)}%</b>——其余实体没有对齐标注，是「未标注」而非「一定不对齐」。")
 
     meta = {
         "task": "entity-alignment", "dataset": dataset_name, "lang": "—",
         "left": "源图谱", "right": "目标图谱",
-        "entities": [len(ent1), len(ent2)],
-        "relations": [len(S["A"]["rel_display"]), len(S["B"]["rel_display"])],
-        "rel_triples": [len(tr1), len(tr2)],
+        "entities": [NE1, NE2],
+        "relations": [NR1, NR2],
+        "rel_triples": [n_tr1, n_tr2],
         "attr_triples": [attr_counts["A"], attr_counts["B"]],
-        "pair_splits": {"train": len(pair_rows["train"]), "valid": len(pair_rows["valid"]), "test": len(pair_rows["test"])},
+        "pair_splits": {"train": n_p_tr, "valid": n_p_va, "test": n_p_te},
         "align_total": n_pairs,
-        "align_cov": [round(100 * n_pairs / max(1, len(ent1)), 1), round(100 * n_pairs / max(1, len(ent2)), 1)],
+        "align_cov": [round(100 * n_pairs / max(1, NE1), 1), round(100 * n_pairs / max(1, NE2), 1)],
         "entities_with_attrs": [len(S["A"]["attrs"]), len(S["B"]["attrs"])],
-        "avg_degree": [round(sum(d1.values()) / max(1, len(ent1)), 2), round(sum(d2.values()) / max(1, len(ent2)), 2)],
-        "median_degree": [sorted(d1.values())[len(ent1) // 2] if ent1 else 0, sorted(d2.values())[len(ent2) // 2] if ent2 else 0],
-        "max_degree": [max(d1.values()) if d1 else 0, max(d2.values()) if d2 else 0],
+        "avg_degree": [round(float(d1.sum()) / max(1, NE1), 2), round(float(d2.sum()) / max(1, NE2), 2)],
+        "median_degree": [int(np.sort(d1)[NE1 // 2]) if NE1 else 0, int(np.sort(d2)[NE2 // 2]) if NE2 else 0],
+        "max_degree": [int(d1.max()) if NE1 else 0, int(d2.max()) if NE2 else 0],
         "aligned_avg_deg": aligned_avg_deg,
         "unaligned_avg_deg": unaligned_avg_deg,
-        "seed": {"a": la, "b": lb, "seed_a": sa, "seed_b": sb},
+        "seed": {"a": la, "b": lb, "seed_a": i2e1[sa], "seed_b": i2e2[sb]},
         "paper": "—",
         "deg_cap": "两条曲线分别是左右两图实体的无向度补分布；尾部越靠右，说明高度数枢纽越多。两侧度分布不一致时，邻域聚合类对齐模型会受影响。",
         "pair_cap": pair_cap,
         "pairs_unlabeled": pairs_unlabeled,
         "title": f"{dataset_name} · 实体对齐数据集可视化",
-        "lead": (f"由上传 demo 在本机解析：左图 <b>{len(ent1):,}</b> 个实体、右图 <b>{len(ent2):,}</b> 个实体，"
-                 f"<b>{n_pairs:,}</b> 组对齐对（{split_summary}），左图 {len(tr1):,} / 右图 {len(tr2):,} 条关系三元组。"
+        "lead": (f"由上传 demo 在本机解析：左图 <b>{NE1:,}</b> 个实体、右图 <b>{NE2:,}</b> 个实体，"
+                 f"<b>{n_pairs:,}</b> 组对齐对（{split_summary}），左图 {n_tr1:,} / 右图 {n_tr2:,} 条关系三元组。"
                  "下面分为总览、结构与对齐特征、双图对齐视图三部分。"),
-        "chips": [f"<b>{ds_esc}</b>", "用户上传", f"左 {len(ent1):,} · 右 {len(ent2):,} 实体",
+        "chips": [f"<b>{ds_esc}</b>", "用户上传", f"左 {NE1:,} · 右 {NE2:,} 实体",
                   f"对齐对 {n_pairs:,}", "本机服务解析 · 离线渲染"],
-        "ex_sub": "按度数挑选的对齐对" + ("（test 划分）" if pair_rows["test"] else ""),
-        "foot": (f"<b>数据</b>：{ds_esc}（用户上传，本机服务解析）· 左图 {len(ent1):,} 实体 / 右图 {len(ent2):,} 实体 · 对齐对 {n_pairs:,}"
+        "ex_sub": "按度数挑选的对齐对" + ("（test 划分）" if n_p_te else ""),
+        "foot": (f"<b>数据</b>：{ds_esc}（用户上传，本机服务解析）· 左图 {NE1:,} 实体 / 右图 {NE2:,} 实体 · 对齐对 {n_pairs:,}"
                  + (f" · 跳过无法映射的对齐对 {skipped_pairs} 行" if skipped_pairs else "")
                  + (f" · 跳过坏行 {bad_rows} 行" if bad_rows else "")
                  + "。<br><b>计算</b>：统计、名称相似度与双图子图由本机 Python 服务完成，渲染用 d3 v7.9.2；子图是可读性筛选后的 2 跳邻域，不是全图采样。"),
@@ -1643,36 +1792,33 @@ def analyze_ea(specs, dataset_name="上传的实体对齐数据集"):
 
     base = {
         "meta": meta,
-        "degree": {"left": ccdf_side(d1, ent1), "right": ccdf_side(d2, ent2)},
+        "degree": {"left": compute_ccdf(d1, max_points=300), "right": compute_ccdf(d2, max_points=300)},
         "top_rels": {"left": top1, "right": top2},
         "name_sim": {"hist": hist, "stats": stats, "available": available, "cap": sim_cap, "note": sim_note},
         "struct_sim": {"hist": shist, "stats": struct_stats},
         "deg_scatter": deg_scatter,
         "examples": examples,
-        "graph": {"nodes": nodes, "links": links, "align": align, "desc": graph_desc, "seedA": sa, "seedB": sb,
-                  "n_align_total": n_pairs},
+        "graph": graph,
     }
     ea_index = {
         "task": "ea",
-        "ent1": sorted(ent1, key=lambda e: (-d1[e], left_names.get(e, e))),
-        "ent2": sorted(ent2, key=lambda e: (-d2[e], right_names.get(e, e))),
-        "left_names": left_names,
-        "right_names": right_names,
-        "trans": trans,
-        "d1": dict(d1),
-        "d2": dict(d2),
-        "out_e1": dict(out_e1),
-        "in_e1": dict(in_e1),
-        "out_e2": dict(out_e2),
-        "in_e2": dict(in_e2),
-        "rel_display_a": dict(S["A"]["rel_display"]),
-        "rel_display_b": dict(S["B"]["rel_display"]),
-        "attrs_a": {k: list(v[:8]) for k, v in S["A"]["attrs"].items()},
-        "attrs_b": {k: list(v[:8]) for k, v in S["B"]["attrs"].items()},
-        "a2b": a2b,
-        "b2a": b2a,
-        "train_pairs": train_set,
-        "valid_pairs": valid_set,
+        "n_triples": n_tr1 + n_tr2,
+        "i2e1": i2e1, "e2i1": S["A"]["e2i"], "left_names": left_names,
+        "i2e2": i2e2, "e2i2": S["B"]["e2i"], "right_names": right_names,
+        "rel_disp1": S["A"]["rel_disp"], "rel_disp2": S["B"]["rel_disp"],
+        "trans_by_u": trans_by_u,
+        "d1": d1, "d2": d2,
+        "ent1_by_deg": np.argsort(-d1, kind="stable").astype(np.int32),
+        "ent2_by_deg": np.argsort(-d2, kind="stable").astype(np.int32),
+        "out1_ptr": out1_ptr, "out1_dst": out1_dst, "out1_rel": out1_rel,
+        "in1_ptr": in1_ptr, "in1_dst": in1_dst, "in1_rel": in1_rel,
+        "out2_ptr": out2_ptr, "out2_dst": out2_dst, "out2_rel": out2_rel,
+        "in2_ptr": in2_ptr, "in2_dst": in2_dst, "in2_rel": in2_rel,
+        "attrs_a": dict(S["A"]["attrs"]),
+        "attrs_b": dict(S["B"]["attrs"]),
+        "a2b": a2b, "b2a": b2a,
+        "pair_split_a": pair_split_a,
+        "n_align_total": n_pairs,
     }
     return base, ea_index
 
@@ -1801,31 +1947,39 @@ def search_entities(index, q, side="all", limit=20):
                     sub.append({"id": i2e[u], "name": nm, "deg": int(deg[u])})
         return (pref + sub)[:limit]
 
-    # EA search
+    # EA search（基于紧凑 int32 索引）
     res_pref, res_sub = [], []
-    sides = [("A", index["ent1"], index["left_names"], index["d1"], index["a2b"], index["right_names"]),
-             ("B", index["ent2"], index["right_names"], index["d2"], index["b2a"], index["left_names"])]
+    sides = [
+        ("A", index["ent1_by_deg"], index["i2e1"], index["left_names"], index["d1"], index["a2b"], index["right_names"]),
+        ("B", index["ent2_by_deg"], index["i2e2"], index["right_names"], index["d2"], index["b2a"], index["left_names"]),
+    ]
     if side in ("A", "B"):
         sides = [x for x in sides if x[0] == side]
-    for sk, elist, nms, degs, pmap, pnms in sides:
-        trans = index["trans"] if sk == "A" else {}
-        for e in elist:
-            nm = nms.get(e, e)
-            alt = trans.get(e, "")
-            lo, alt_lo, eid_lo = nm.lower(), alt.lower(), e.lower()
-            partner = pmap.get(e)
-            item = {"id": e, "name": nm, "side": sk, "deg": degs.get(e, 0),
-                    "aligned": partner is not None, "partner": pnms.get(partner, partner) if partner is not None else ""}
-            if not q:
-                res_pref.append(item)
-                if len(res_pref) >= limit:
+    for sk, e_ord, i2e_s, nms, degs, pmap, pnms in sides:
+        trans = index["trans_by_u"] if sk == "A" else {}
+        if not q:
+            for u in e_ord[:limit].tolist():
+                p = int(pmap[u])
+                res_pref.append({"id": i2e_s[u], "name": nms[u], "side": sk, "deg": int(degs[u]),
+                                 "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+            continue
+        for u in e_ord.tolist():
+            nm = nms[u]
+            alt = trans.get(u, "")
+            eid_s = i2e_s[u]
+            lo = nm.lower()
+            alt_lo = alt.lower() if alt else ""
+            eid_lo = eid_s.lower()
+            if lo.startswith(q) or (alt_lo and alt_lo.startswith(q)) or eid_lo.startswith(q):
+                p = int(pmap[u])
+                res_pref.append({"id": eid_s, "name": nm, "side": sk, "deg": int(degs[u]),
+                                 "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
+                if len(res_pref) >= limit * 2:
                     break
-            elif lo.startswith(q) or alt_lo.startswith(q) or eid_lo.startswith(q):
-                res_pref.append(item)
-            elif q in lo or q in alt_lo or q in eid_lo:
-                res_sub.append(item)
-            if len(res_pref) >= limit * 2:
-                break
+            elif len(res_sub) < limit * 2 and (q in lo or (alt_lo and q in alt_lo) or q in eid_lo):
+                p = int(pmap[u])
+                res_sub.append({"id": eid_s, "name": nm, "side": sk, "deg": int(degs[u]),
+                                "aligned": p >= 0, "partner": pnms[p] if p >= 0 else ""})
     res_pref.sort(key=lambda x: (-int(x["aligned"]), -x["deg"]))
     res_sub.sort(key=lambda x: (-int(x["aligned"]), -x["deg"]))
     return (res_pref + res_sub)[:limit]
@@ -2130,140 +2284,55 @@ def find_lp_paths(index, src, dst, max_hops=4):
 
 def build_ea_subgraph_from_index(index, seed_id, side="A", max_side=18):
     a2b, b2a = index["a2b"], index["b2a"]
-    d1, d2 = index["d1"], index["d2"]
-    out_e1, in_e1, out_e2, in_e2 = index["out_e1"], index["in_e1"], index["out_e2"], index["in_e2"]
-    left_names, right_names = index["left_names"], index["right_names"]
-    max_side = max(8, min(32, int(max_side or 18)))
-    cap_side = max_side + 4
+    max_side = max(8, min(45, int(max_side or 18)))
 
     if side == "B":
-        if seed_id not in d2:
+        sb = index["e2i2"].get(seed_id)
+        if sb is None:
             raise AnalyzeError(f"右图实体不存在：{seed_id}")
-        sb = seed_id
-        sa = b2a.get(sb)
-        if sa is None:
-            # 找邻居中已对齐的实体作为左图锚点
-            for _, o in list(out_e2.get(sb, ())) + list(in_e2.get(sb, ())):
-                if o in b2a:
-                    sa = b2a[o]
-                    break
-        if sa is None:
-            sa = index["ent1"][0]
+        sa = int(b2a[sb])
+        if sa < 0:
+            for k in range(int(index["out2_ptr"][sb]), int(index["out2_ptr"][sb + 1])):
+                o = int(index["out2_dst"][k])
+                if int(b2a[o]) >= 0:
+                    sa = int(b2a[o]); break
+        if sa < 0:
+            for k in range(int(index["in2_ptr"][sb]), int(index["in2_ptr"][sb + 1])):
+                o = int(index["in2_dst"][k])
+                if int(b2a[o]) >= 0:
+                    sa = int(b2a[o]); break
+        if sa < 0:
+            sa = int(index["ent1_by_deg"][0])
     else:
-        if seed_id not in d1:
+        sa = index["e2i1"].get(seed_id)
+        if sa is None:
             raise AnalyzeError(f"左图实体不存在：{seed_id}")
-        sa = seed_id
-        sb = a2b.get(sa)
-        if sb is None:
-            for _, o in list(out_e1.get(sa, ())) + list(in_e1.get(sa, ())):
-                if o in a2b:
-                    sb = a2b[o]
-                    break
-        if sb is None:
-            sb = index["ent2"][0]
+        sb = int(a2b[sa])
+        if sb < 0:
+            for k in range(int(index["out1_ptr"][sa]), int(index["out1_ptr"][sa + 1])):
+                o = int(index["out1_dst"][k])
+                if int(a2b[o]) >= 0:
+                    sb = int(a2b[o]); break
+        if sb < 0:
+            for k in range(int(index["in1_ptr"][sa]), int(index["in1_ptr"][sa + 1])):
+                o = int(index["in1_dst"][k])
+                if int(a2b[o]) >= 0:
+                    sb = int(a2b[o]); break
+        if sb < 0:
+            sb = int(index["ent2_by_deg"][0])
 
-    def build_side(seed, out_e, in_e, deg):
-        Ss = {seed}
-        byrel = collections.defaultdict(list)
-        for r, o in list(out_e.get(seed, ())) + list(in_e.get(seed, ())):
-            if o != seed and deg.get(o, 0) <= 300:
-                byrel[r].append(o)
-        l1 = []
-        for r, lst in byrel.items():
-            l1 += sorted(set(lst), key=lambda x: -deg.get(x, 0))[:3]
-        l1 = sorted(set(l1), key=lambda x: -deg.get(x, 0))[:10]
-        Ss.update(l1)
-        cand = collections.Counter()
-        for o in l1:
-            for r, x in list(out_e.get(o, ())) + list(in_e.get(o, ())):
-                if x not in Ss and x != seed and deg.get(x, 0) <= 300:
-                    cand[x] += 1
-        l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg.get(kv[0], 0)))[: max(0, max_side - len(Ss))]]
-        Ss.update(l2)
-        return Ss
-
-    S1 = build_side(sa, out_e1, in_e1, d1)
-    S2 = build_side(sb, out_e2, in_e2, d2)
-    for _ in range(2):
-        for a in list(S1):
-            b = a2b.get(a)
-            if b is not None and b not in S2 and len(S2) < cap_side:
-                S2.add(b)
-        for b in list(S2):
-            a = b2a.get(b)
-            if a is not None and a not in S1 and len(S1) < cap_side:
-                S1.add(a)
-
-    def induced(Ss, out_e, rel_disp):
-        pe = collections.OrderedDict()
-        for h in Ss:
-            for r, t in out_e.get(h, ()):
-                if t in Ss and h != t:
-                    k = (h, t) if h < t else (t, h)
-                    pe.setdefault(k, []).append((h, r, t))
-        merged = []
-        for ts in pe.values():
-            seen_t, uniq = set(), []
-            for x in ts:
-                if x not in seen_t:
-                    seen_t.add(x)
-                    uniq.append(x)
-            h0, r0, t0 = uniq[0]
-            rels = [{"r": _short_rel(rel_disp.get(r, r)), "full": rel_disp.get(r, r), "dir": 1 if h == h0 else -1} for h, r, t in uniq]
-            merged.append((h0, r0, t0, rels))
-        return merged
-
-    E1 = induced(S1, out_e1, index["rel_display_a"])
-    E2 = induced(S2, out_e2, index["rel_display_b"])
-    sd1, sd2 = collections.Counter(), collections.Counter()
-    for h, r, t, _ in E1:
-        sd1[h] += 1; sd1[t] += 1
-    for h, r, t, _ in E2:
-        sd2[h] += 1; sd2[t] += 1
-
-    orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], left_names.get(x, x)))
-    orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], right_names.get(x, x)))
-    Aidx = {e: i for i, e in enumerate(orderA)}
-    nodes = []
-    for e in orderA:
-        d = sd1[e]
-        nd = {"id": f"A{e}", "eid": e, "n": left_names.get(e, e), "s": "A", "d": d, "g": d1.get(e, 0),
-              "r": 13.0 if e == sa else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
-              "lbl": (e == sa) or (d >= 3), "attrs": [[pk, v] for pk, v in index["attrs_a"].get(e, [])], "desc": ""}
-        if e in index["trans"] and index["trans"][e] and index["trans"][e] != nd["n"]:
-            nd["alt"] = index["trans"][e]
-        nodes.append(nd)
-    off = len(nodes)
-    Bidx = {}
-    for j, e in enumerate(orderB):
-        d = sd2[e]
-        nodes.append({"id": f"B{e}", "eid": e, "n": right_names.get(e, e), "s": "B", "d": d, "g": d2.get(e, 0),
-                      "r": 13.0 if e == sb else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1),
-                      "lbl": (e == sb) or (d >= 3), "attrs": [[pk, v] for pk, v in index["attrs_b"].get(e, [])], "desc": ""})
-        Bidx[e] = off + j
-
-    align = []
-    for e, i in Aidx.items():
-        b = a2b.get(e)
-        if b is not None and b in Bidx:
-            sp = "train" if (e, b) in index["train_pairs"] else ("valid" if (e, b) in index["valid_pairs"] else "test")
-            align.append({"a": i, "b": Bidx[b], "main": bool(e == sa and b == sb), "split": sp})
-    for a in align:
-        nodes[a["a"]]["al"] = a["b"]
-        nodes[a["b"]]["al"] = a["a"]
-
-    links = []
-    for h, r, t, rels in E1:
-        nm = index["rel_display_a"].get(r, r)
-        links.append({"s": Aidx[h], "t": Aidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
-    for h, r, t, rels in E2:
-        nm = index["rel_display_b"].get(r, r)
-        links.append({"s": Bidx[h], "t": Bidx[t], "r": _short_rel(nm), "full": nm, "rels": rels})
-
-    la, lb = left_names.get(sa, sa), right_names.get(sb, sb)
-    desc = (f"动态双图子图：<b>{html.escape(la)}</b> ↔ <b>{html.escape(lb)}</b>。左图 <b>{len(S1)}</b> 实体 / <b>{len(E1)}</b> 边，"
-            f"右图 <b>{len(S2)}</b> 实体 / <b>{len(E2)}</b> 边，视野内含 <b>{len(align)}</b> 条对齐链接。")
-    return {"nodes": nodes, "links": links, "align": align, "desc": desc, "seedA": sa, "seedB": sb, "n_align_total": len(a2b)}
+    return _build_ea_subgraph_csr(
+        sa, sb, max_side,
+        index["out1_ptr"], index["out1_dst"], index["out1_rel"],
+        index["in1_ptr"], index["in1_dst"], index["in1_rel"], index["d1"],
+        index["out2_ptr"], index["out2_dst"], index["out2_rel"],
+        index["in2_ptr"], index["in2_dst"], index["in2_rel"], index["d2"],
+        a2b, b2a, index["pair_split_a"],
+        index["i2e1"], index["left_names"], index["i2e2"], index["right_names"],
+        index["rel_disp1"], index["rel_disp2"],
+        index["trans_by_u"], index["attrs_a"], index["attrs_b"],
+        "动态双图子图", index["n_align_total"],
+    )
 
 
 # ---- 内置示例（直接流式读取仓库 data/ 下的公开数据集） ----

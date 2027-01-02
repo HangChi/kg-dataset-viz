@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """实体对齐数据集（DBP15K 三个语言对）流水线：解析两图 + 对齐对 -> out/EA_<LANG>/base.json"""
+from array import array
 import os, sys, re, json, pickle, collections, random, math
 import urllib.parse, unicodedata
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kg_engine import build_csr, compute_ccdf, compute_ea_struct_sim_vec
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
@@ -49,71 +54,120 @@ REL_GLOSS = {
     "after": "之后", "before": "之前",
 }
 
-def rd(p):
-    return open(p, encoding="utf-8").read().splitlines()
 
 def unq(u):
     return urllib.parse.unquote(u).replace("_", " ")
 
+
 def norm_uri(u):
     return unq(u.strip())
 
-# ---------- 实体 / 关系 ----------
-def load_ents(path):
-    ent, key = {}, {}
-    for l in rd(path):
-        i, u = l.split("\t", 1)
-        name = norm_uri(u).rsplit("/", 1)[-1]
-        ent[int(i)] = name
-        key[norm_uri(u)] = int(i)
-    return ent, key
 
-ent1, key1 = load_ents(os.path.join(DS, "src", "ent_ids_1"))
-ent2, key2 = load_ents(os.path.join(DS, "tgt", "ent_ids_2"))
+# ---------- 实体 / 关系（流式读取 + 紧凑连续索引） ----------
+def load_ents(path):
+    ent, key, raw2idx, idx2raw = {}, {}, {}, []
+    with open(path, encoding="utf-8") as f:
+        for l in f:
+            s = l.rstrip("\r\n")
+            if not s:
+                continue
+            i_s, u = s.split("\t", 1)
+            rid = int(i_s)
+            name = norm_uri(u).rsplit("/", 1)[-1]
+            ent[rid] = name
+            key[norm_uri(u)] = rid
+            if rid not in raw2idx:
+                raw2idx[rid] = len(idx2raw)
+                idx2raw.append(rid)
+    return ent, key, raw2idx, idx2raw
+
+
+ent1, key1, e2u1, u2e1 = load_ents(os.path.join(DS, "src", "ent_ids_1"))
+ent2, key2, e2u2, u2e2 = load_ents(os.path.join(DS, "tgt", "ent_ids_2"))
+
 
 def load_rels(path):
-    r = {}
-    for l in rd(path):
-        i, u = l.split("\t", 1)
-        r[int(i)] = norm_uri(u).rsplit("/", 1)[-1]
-    return r
+    r, r2idx, idx2r = {}, {}, []
+    with open(path, encoding="utf-8") as f:
+        for l in f:
+            s = l.rstrip("\r\n")
+            if not s:
+                continue
+            i_s, u = s.split("\t", 1)
+            rid = int(i_s)
+            r[rid] = norm_uri(u).rsplit("/", 1)[-1]
+            if rid not in r2idx:
+                r2idx[rid] = len(idx2r)
+                idx2r.append(rid)
+    return r, r2idx, idx2r
 
-rel1, rel2 = load_rels(os.path.join(DS, "src", "rel_ids_1")), load_rels(os.path.join(DS, "tgt", "rel_ids_2"))
 
-def load_triples(path):
-    out = []
-    for l in rd(path):
-        p = l.split("\t")
-        if len(p) == 3:
-            out.append((int(p[0]), int(p[1]), int(p[2])))
-    return out
+rel1, r2i1, i2r1 = load_rels(os.path.join(DS, "src", "rel_ids_1"))
+rel2, r2i2, i2r2 = load_rels(os.path.join(DS, "tgt", "rel_ids_2"))
 
-tr1, tr2 = load_triples(os.path.join(DS, "src", "triples_1")), load_triples(os.path.join(DS, "tgt", "triples_2"))
-print("ents", len(ent1), len(ent2), "rels", len(rel1), len(rel2), "triples", len(tr1), len(tr2))
 
-# ---------- 属性三元组 ----------
+def load_triples_arr(path, e2u, u2e, r2i, i2r):
+    hs, rs, ts = array("i"), array("i"), array("i")
+    with open(path, encoding="utf-8") as f:
+        for l in f:
+            p = l.rstrip("\r\n").split("\t")
+            if len(p) != 3:
+                continue
+            h_raw, r_raw, t_raw = int(p[0]), int(p[1]), int(p[2])
+            hu = e2u.get(h_raw)
+            if hu is None:
+                hu = len(u2e); e2u[h_raw] = hu; u2e.append(h_raw)
+            ri = r2i.get(r_raw)
+            if ri is None:
+                ri = len(i2r); r2i[r_raw] = ri; i2r.append(r_raw)
+            tu = e2u.get(t_raw)
+            if tu is None:
+                tu = len(u2e); e2u[t_raw] = tu; u2e.append(t_raw)
+            hs.append(hu); rs.append(ri); ts.append(tu)
+    n = len(hs)
+    if n == 0:
+        return np.empty((0, 3), dtype=np.int32)
+    arr = np.empty((n, 3), dtype=np.int32)
+    arr[:, 0] = np.frombuffer(hs, dtype=np.int32)
+    arr[:, 1] = np.frombuffer(rs, dtype=np.int32)
+    arr[:, 2] = np.frombuffer(ts, dtype=np.int32)
+    return arr
+
+
+TR1 = load_triples_arr(os.path.join(DS, "src", "triples_1"), e2u1, u2e1, r2i1, i2r1)
+TR2 = load_triples_arr(os.path.join(DS, "tgt", "triples_2"), e2u2, u2e2, r2i2, i2r2)
+NE1, NE2 = len(u2e1), len(u2e2)
+NR1, NR2 = len(i2r1), len(i2r2)
+print("ents", len(ent1), len(ent2), "rels", len(rel1), len(rel2), "triples", len(TR1), len(TR2))
+
+# ---------- 属性三元组（流式） ----------
 ATTR_RE = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(.*?)\s*\.\s*$')
+
 
 def load_attrs(path, key_map):
     attrs = collections.defaultdict(list)
     n = 0
-    for l in rd(path):
-        m = ATTR_RE.match(l)
-        if not m:
-            continue
-        n += 1
-        s = norm_uri(m.group(1))
-        eid = key_map.get(s)
-        if eid is None:
-            continue
-        prop = norm_uri(m.group(2)).rsplit("/", 1)[-1]
-        val = m.group(3)
-        val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
-        val = val.replace('\\"', '"').replace("\\n", " ").strip()
-        if len(val) > 120:
-            val = val[:118] + "…"
-        attrs[eid].append((prop, val))
+    with open(path, encoding="utf-8") as f:
+        for l in f:
+            m = ATTR_RE.match(l.rstrip("\r\n"))
+            if not m:
+                continue
+            n += 1
+            s = norm_uri(m.group(1))
+            eid = key_map.get(s)
+            if eid is None:
+                continue
+            if len(attrs[eid]) >= 8:
+                continue
+            prop = norm_uri(m.group(2)).rsplit("/", 1)[-1]
+            val = m.group(3)
+            val = re.sub(r'^"(.*)"(@[a-z\-]+|\^\^<[^>]+>)?$', r"\1", val)
+            val = val.replace('\\"', '"').replace("\\n", " ").strip()
+            if len(val) > 120:
+                val = val[:118] + "…"
+            attrs[eid].append((prop, val))
     return attrs, n
+
 
 at1, na1 = load_attrs(os.path.join(DS, "src", "att_triples_1"), key1)
 at2, na2 = load_attrs(os.path.join(DS, "tgt", "att_triples_2"), key2)
@@ -133,23 +187,31 @@ def load_desc(path, key_map):
             out[eid] = (v or "").strip().replace("\n", " ")
     return out
 
+
 desc1, desc2 = load_desc(os.path.join(DS, "src", "description1.pkl"), key1), load_desc(os.path.join(DS, "tgt", "description2.pkl"), key2)
 
 # ---------- 对齐对 ----------
 pairs_by_split = {}
 a2b, b2a = {}, {}
+pa_buf, pb_buf = array("i"), array("i")
 for sp in ("train", "valid", "test"):
     rows = []
-    for l in rd(os.path.join(DS, "pairs", f"{sp}_links")):
-        a, b = l.split("\t")
-        ia, ib = key1.get(norm_uri(a)), key2.get(norm_uri(b))
-        if ia is None or ib is None:
-            continue
-        rows.append((ia, ib))
-        a2b[ia] = ib; b2a[ib] = ia
+    with open(os.path.join(DS, "pairs", f"{sp}_links"), encoding="utf-8") as f:
+        for l in f:
+            s = l.rstrip("\r\n")
+            if not s:
+                continue
+            a, b = s.split("\t")
+            ia, ib = key1.get(norm_uri(a)), key2.get(norm_uri(b))
+            if ia is None or ib is None:
+                continue
+            rows.append((ia, ib))
+            a2b[ia] = ib; b2a[ib] = ia
+            pa_buf.append(e2u1[ia]); pb_buf.append(e2u2[ib])
     pairs_by_split[sp] = rows
     print(sp, len(rows))
 all_pairs = pairs_by_split["train"] + pairs_by_split["valid"] + pairs_by_split["test"]
+pairs_ab_u = np.column_stack([np.frombuffer(pa_buf, dtype=np.int32), np.frombuffer(pb_buf, dtype=np.int32)]) if len(pa_buf) else np.empty((0, 2), dtype=np.int32)
 
 # ---------- 转写名 / 名称相似度 ----------
 def load_trans(path):
@@ -159,22 +221,27 @@ def load_trans(path):
     d = json.load(open(p, encoding="utf-8"))
     return {int(i): " ".join(t) for i, t in d}
 
+
 trans = load_trans(os.path.join(DS, "src", "translated_name.json"))
 if not trans:
     trans = load_trans(os.path.join(DS, "tgt", "translated_name.json"))
 print("translated", len(trans))
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
 def toks(s):
     s = unicodedata.normalize("NFKD", s.lower())
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return set(TOKEN_RE.findall(s))
+
 
 def name_jaccard(ia, ib):
     ta = toks(trans.get(ia, ent1[ia])); tb = toks(ent2[ib])
     if not ta or not tb:
         return 0.0
     return len(ta & tb) / len(ta | tb)
+
 
 js = [name_jaccard(a, b) for a, b in all_pairs]
 js_sorted = sorted(js)
@@ -188,44 +255,13 @@ sim_stats = {
 }
 print("name sim", sim_stats)
 
-# ---------- 度数 / CCDF ----------
-def degrees(triples, ents):
-    d = collections.Counter()
-    for h, r, t in triples:
-        d[h] += 1; d[t] += 1
-    for e in ents:
-        d.setdefault(e, 0)
-    return d
+# ---------- 度数 / 结构同构度 / CCDF（向量化） ----------
+d1_u = (np.bincount(TR1[:, 0], minlength=NE1) + np.bincount(TR1[:, 2], minlength=NE1)).astype(np.int32)
+d2_u = (np.bincount(TR2[:, 0], minlength=NE2) + np.bincount(TR2[:, 2], minlength=NE2)).astype(np.int32)
+d1 = {u2e1[u]: int(d1_u[u]) for u in range(NE1)}
+d2 = {u2e2[u]: int(d2_u[u]) for u in range(NE2)}
 
-d1, d2 = degrees(tr1, ent1), degrees(tr2, ent2)
-
-# ---------- 结构同构度（邻居对齐重叠率）与对齐度数偏差 ----------
-nbr1 = collections.defaultdict(set)
-for h, r, t in tr1:
-    if h != t:
-        nbr1[h].add(t); nbr1[t].add(h)
-nbr2 = collections.defaultdict(set)
-for h, r, t in tr2:
-    if h != t:
-        nbr2[h].add(t); nbr2[t].add(h)
-
-sjs = []
-for a, b in all_pairs:
-    n1, n2 = nbr1[a], nbr2[b]
-    m = sum(1 for u in n1 if a2b.get(u) in n2)
-    u_tot = len(n1) + len(n2) - m
-    sjs.append(m / u_tot if u_tot > 0 else 0.0)
-sjs_sorted = sorted(sjs)
-shist = [0] * 10
-for j in sjs:
-    shist[min(9, int(j * 10))] += 1
-struct_stats = {
-    "n": len(sjs),
-    "median": round(sjs_sorted[len(sjs) // 2], 3) if sjs else 0.0,
-    "mean": round(sum(sjs) / len(sjs), 3) if sjs else 0.0,
-    "zero_pct": round(100 * sum(1 for j in sjs if j <= 1e-9) / len(sjs), 1) if sjs else 0.0,
-    "ge30": round(100 * sum(1 for j in sjs if j >= 0.3) / len(sjs), 1) if sjs else 0.0,
-}
+shist, struct_stats = compute_ea_struct_sim_vec(TR1, TR2, NE1, NE2, pairs_ab_u)
 print("struct sim", struct_stats)
 
 al1_set, al2_set = set(a2b.keys()), set(b2a.keys())
@@ -240,27 +276,21 @@ unaligned_avg_deg = [
     round(sum(d2[e] for e in un2_ents) / max(1, len(un2_ents)), 2) if un2_ents else 0.0,
 ]
 
-def ccdf(deg, ents):
-    cnt = collections.Counter(deg.get(e, 0) for e in ents)
-    mx = max(cnt); tot = len(ents); surv = 0; arr = []
-    for k in range(mx, 0, -1):
-        surv += cnt.get(k, 0)
-        if k <= 30 or k % 10 == 0 or k == mx:
-            arr.append({"k": k, "p": round(surv / tot, 6)})
-    arr.reverse()
-    return arr
-
-ccdf1, ccdf2 = ccdf(d1, ent1), ccdf(d2, ent2)
+ccdf1 = compute_ccdf(d1_u, max_points=300)
+ccdf2 = compute_ccdf(d2_u, max_points=300)
 
 # ---------- 关系频次 ----------
-def top_rels(triples, relmap, k=8):
-    c = collections.Counter(relmap.get(r, str(r)) for h, r, t in triples)
-    out = []
-    for name, n in c.most_common(k):
-        out.append({"rel": name, "gloss": REL_GLOSS.get(name, name), "n": n})
-    return out
+def top_rels_vec(tr_arr, i2r, relmap, nr, k=8):
+    cnt = np.bincount(tr_arr[:, 1], minlength=nr)
+    # 兼容不同关系 ID 映射到同一可读名时的合并
+    by_name = collections.Counter()
+    for ri, c in enumerate(cnt.tolist()):
+        if c:
+            by_name[relmap.get(i2r[ri], str(i2r[ri]))] += c
+    return [{"rel": name, "gloss": REL_GLOSS.get(name, name), "n": n} for name, n in by_name.most_common(k)]
 
-top1, top2 = top_rels(tr1, rel1), top_rels(tr2, rel2)
+
+top1, top2 = top_rels_vec(TR1, i2r1, rel1, NR1), top_rels_vec(TR2, i2r2, rel2, NR2)
 print("top1", top1[:4]); print("top2", top2[:4])
 
 # ---------- 度数散点（对齐对） ----------
@@ -275,46 +305,49 @@ def sample_rows(pairs, k=8):
     return [{"a": ent1[a], "b": ent2[b], "da": d1.get(a, 0), "db": d2.get(b, 0), "j": round(name_jaccard(a, b), 2)}
             for a, b in cand[::step][:k]]
 
+
 example_rows = sample_rows(pairs_by_split["test"], 8)
 
-# ---------- 双图子图 ----------
-out_e1 = collections.defaultdict(list); in_e1 = collections.defaultdict(list)
-out_e2 = collections.defaultdict(list); in_e2 = collections.defaultdict(list)
-for h, r, t in tr1: out_e1[h].append((r, t)); in_e1[t].append((r, h))
-for h, r, t in tr2: out_e2[h].append((r, t)); in_e2[t].append((r, h))
-
-def nbrs(e, out_e, in_e):
-    return [(r, t) for r, t in out_e[e]] + [(r, h) for r, h in in_e[e]]
+# ---------- 双图子图（基于 CSR，无需扫描全量三元组） ----------
+out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel = build_csr(TR1, NE1)
+out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel = build_csr(TR2, NE2)
 
 MAX_SIDE = int(os.environ.get("EA_MAX", C.get("max_side", 22)))
 CAP_SIDE = int(os.environ.get("EA_CAP", C.get("cap_side", 26)))
 
-def build_side(seed, out_e, in_e, triples, deg, ents, max_nodes=None, hub_cap=300, l1max=11):
+
+def build_side_csr(seed_raw, e2u, u2e, o_ptr, o_dst, o_rel, i_ptr, i_dst, i_rel, d_u, max_nodes=None, hub_cap=300, l1max=11):
     max_nodes = max_nodes or MAX_SIDE
-    S = {seed}
+    su = e2u[seed_raw]
+    S = {su}
     byrel = collections.defaultdict(list)
-    for r, o in nbrs(seed, out_e, in_e):
-        if o != seed and deg[o] <= hub_cap:
-            byrel[r].append(o)
+    for k in range(int(o_ptr[su]), int(o_ptr[su + 1])):
+        o = int(o_dst[k])
+        if o != su and int(d_u[o]) <= hub_cap:
+            byrel[int(o_rel[k])].append(o)
+    for k in range(int(i_ptr[su]), int(i_ptr[su + 1])):
+        o = int(i_dst[k])
+        if o != su and int(d_u[o]) <= hub_cap:
+            byrel[int(i_rel[k])].append(o)
     l1 = []
-    for r, lst in byrel.items():
-        l1 += sorted(set(lst), key=lambda x: -deg[x])[:3]
-    l1 = sorted(set(l1), key=lambda x: -deg[x])[:l1max]
+    for r_i, lst in byrel.items():
+        l1 += sorted(set(lst), key=lambda x: -int(d_u[x]))[:3]
+    l1 = sorted(set(l1), key=lambda x: -int(d_u[x]))[:l1max]
     S.update(l1)
     cand = collections.Counter()
     for o in l1:
-        for r, x in nbrs(o, out_e, in_e):
-            if x not in S and x != seed and deg[x] <= hub_cap:
+        for k in range(int(o_ptr[o]), int(o_ptr[o + 1])):
+            x = int(o_dst[k])
+            if x not in S and x != su and int(d_u[x]) <= hub_cap:
                 cand[x] += 1
-    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -deg[kv[0]]))[:max_nodes - len(S)]]
+        for k in range(int(i_ptr[o]), int(i_ptr[o + 1])):
+            x = int(i_dst[k])
+            if x not in S and x != su and int(d_u[x]) <= hub_cap:
+                cand[x] += 1
+    l2 = [x for x, _ in sorted(cand.items(), key=lambda kv: (-kv[1], -int(d_u[kv[0]])))[: max(0, max_nodes - len(S))]]
     S.update(l2)
-    pe = {}
-    for h, r, t in triples:
-        if h in S and t in S and h != t:
-            k = (h, t) if h < t else (t, h)
-            if k not in pe:
-                pe[k] = (h, r, t)
-    return S, list(pe.values())
+    return {u2e[u] for u in S}
+
 
 # 选种子：优先配置里能对上、且两侧度数适中的一对
 seed_pair = None
@@ -331,15 +364,22 @@ if seed_pair is None:
 sa, sb = seed_pair
 print("seed", ent1[sa], "<->", ent2[sb], "deg", d1[sa], d2[sb], "aligned:", a2b.get(sa) == sb)
 
-S1, E1 = build_side(sa, out_e1, in_e1, tr1, d1, ent1)
-S2, E2 = build_side(sb, out_e2, in_e2, tr2, d2, ent2)
+S1 = build_side_csr(sa, e2u1, u2e1, out1_ptr, out1_dst, out1_rel, in1_ptr, in1_dst, in1_rel, d1_u)
+S2 = build_side_csr(sb, e2u2, u2e2, out2_ptr, out2_dst, out2_rel, in2_ptr, in2_dst, in2_rel, d2_u)
 
-def side_edges(S, triples, relmap):
+
+def side_edges_csr(S_raw, e2u, u2e, i2r, o_ptr, o_dst, o_rel, relmap):
+    S_u = {e2u[e] for e in S_raw}
     pe = collections.OrderedDict()
-    for h, r, t in triples:
-        if h in S and t in S and h != t:
-            k = (h, t) if h < t else (t, h)
-            pe.setdefault(k, []).append((h, r, t))
+    for u in sorted(S_u):
+        hu = u2e[u]
+        for k in range(int(o_ptr[u]), int(o_ptr[u + 1])):
+            v = int(o_dst[k])
+            if v in S_u and u != v:
+                tv = u2e[v]
+                rr = i2r[int(o_rel[k])]
+                key = (hu, tv) if hu < tv else (tv, hu)
+                pe.setdefault(key, []).append((hu, rr, tv))
     merged = []
     for ts in pe.values():
         seen_t = set(); uniq = []
@@ -353,6 +393,7 @@ def side_edges(S, triples, relmap):
         merged.append((h0, r0, t0, rels))
     return merged
 
+
 # 对齐补全：把已选节点的对齐伙伴补进另一侧，让视野里出现更多「对齐线」
 for _ in range(2):
     for a in list(S1):
@@ -361,12 +402,16 @@ for _ in range(2):
     for b in list(S2):
         a = b2a.get(b)
         if a is not None and a not in S1 and len(S1) < CAP_SIDE: S1.add(a)
-E1, E2 = side_edges(S1, tr1, rel1), side_edges(S2, tr2, rel2)
+E1 = side_edges_csr(S1, e2u1, u2e1, i2r1, out1_ptr, out1_dst, out1_rel, rel1)
+E2 = side_edges_csr(S2, e2u2, u2e2, i2r2, out2_ptr, out2_dst, out2_rel, rel2)
 print("side subgraphs", len(S1), len(E1), len(S2), len(E2))
 
-def node(ent, side, S, seed, subdeg, gdeg, attrs, descs, relmap):
+ent_ = {"A": ent1, "B": ent2}
+
+
+def node(ent, side, seed, subdeg, gdeg, attrs, descs):
     d = subdeg[ent]; g = gdeg.get(ent, 0)
-    r = 13.0 if side == "A" and ent == seed or side == "B" and ent == seed else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1)
+    r = 13.0 if ent == seed else round(min(10.5, 4.0 + math.sqrt(d) * 1.45), 1)
     attrs_list = [[pk, val] for pk, val in attrs.get(ent, [])[:8]]
     return {"id": f"{side}{ent}", "eid": ent, "n": ent_[side].get(ent, str(ent)), "s": side,
             "d": d, "g": g, "r": r,
@@ -374,7 +419,7 @@ def node(ent, side, S, seed, subdeg, gdeg, attrs, descs, relmap):
             "attrs": attrs_list,
             "desc": (descs.get(ent) or "")[:240]}
 
-ent_ = {"A": ent1, "B": ent2}
+
 # 子图度
 sd1 = collections.Counter()
 for h, r, t, _ in E1: sd1[h] += 1; sd1[t] += 1
@@ -383,25 +428,29 @@ for h, r, t, _ in E2: sd2[h] += 1; sd2[t] += 1
 for e in S1: sd1.setdefault(e, 0)
 for e in S2: sd2.setdefault(e, 0)
 
+orderA = sorted(S1, key=lambda x: (x != sa, -sd1[x], ent1[x]))
+orderB = sorted(S2, key=lambda x: (x != sb, -sd2[x], ent2[x]))
 nodes = []
-for e in sorted(S1, key=lambda x: (x != sa, -sd1[x], ent1[x])):
-    nd = node(e, "A", S1, sa, sd1, d1, at1, desc1, rel1)
+for e in orderA:
+    nd = node(e, "A", sa, sd1, d1, at1, desc1)
     if e in trans: nd["alt"] = trans[e]
     nodes.append(nd)
-Aidx = {e: i for i, e in enumerate(sorted(S1, key=lambda x: (x != sa, -sd1[x], ent1[x])))}
+Aidx = {e: i for i, e in enumerate(orderA)}
 Bidx = {}
 off = len(nodes)
-for j, e in enumerate(sorted(S2, key=lambda x: (x != sb, -sd2[x], ent2[x]))):
-    nodes.append(node(e, "B", S2, sb, sd2, d2, at2, desc2, rel2))
+for j, e in enumerate(orderB):
+    nodes.append(node(e, "B", sb, sd2, d2, at2, desc2))
     Bidx[e] = off + j
 
 # 对齐关系（落在两侧子图内的全部对齐对）
+train_pair_set = set(pairs_by_split["train"])
+valid_pair_set = set(pairs_by_split["valid"])
 align = []
 for e, i in Aidx.items():
     b = a2b.get(e)
     if b is not None and b in Bidx:
         align.append({"a": i, "b": Bidx[b], "main": bool(e == sa and b == sb),
-                      "split": "train" if (e, b) in set(pairs_by_split["train"]) else ("valid" if (e, b) in set(pairs_by_split["valid"]) else "test")})
+                      "split": "train" if (e, b) in train_pair_set else ("valid" if (e, b) in valid_pair_set else "test")})
 for a in align:
     nodes[a["a"]]["al"] = a["b"]; nodes[a["b"]]["al"] = a["a"]
 
@@ -421,15 +470,15 @@ base = {
         "left": f"{C['lang'].split('-')[0].upper()} DBpedia", "right": "英文 DBpedia",
         "entities": [len(ent1), len(ent2)],
         "relations": [len(rel1), len(rel2)],
-        "rel_triples": [len(tr1), len(tr2)],
+        "rel_triples": [len(TR1), len(TR2)],
         "attr_triples": [na1, na2],
         "pair_splits": {k: len(v) for k, v in pairs_by_split.items()},
         "align_total": len(all_pairs),
         "align_cov": [round(100 * len(all_pairs) / len(ent1), 1), round(100 * len(all_pairs) / len(ent2), 1)],
         "entities_with_attrs": [len(at1), len(at2)],
-        "avg_degree": [round(sum(d1.values()) / len(ent1), 2), round(sum(d2.values()) / len(ent2), 2)],
-        "median_degree": [sorted(d1.values())[len(ent1) // 2], sorted(d2.values())[len(ent2) // 2]],
-        "max_degree": [max(d1.values()), max(d2.values())],
+        "avg_degree": [round(float(d1_u.sum()) / len(ent1), 2), round(float(d2_u.sum()) / len(ent2), 2)],
+        "median_degree": [int(np.sort(d1_u)[len(ent1) // 2]), int(np.sort(d2_u)[len(ent2) // 2])],
+        "max_degree": [int(d1_u.max()), int(d2_u.max())],
         "aligned_avg_deg": aligned_avg_deg,
         "unaligned_avg_deg": unaligned_avg_deg,
         "seed": {"a": ent1[sa], "b": ent2[sb], "seed_a": sa, "seed_b": sb},
