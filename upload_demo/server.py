@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""上传可视化 demo 的本地服务（纯标准库）。
+"""上传可视化 demo 的本地服务（纯标准库，支持百万级流式上传与缓存内存控制）。
 
 用法：
     python3 upload_demo/server.py            # 默认 http://127.0.0.1:8765
     PORT=9000 python3 upload_demo/server.py
 """
-import os, re, sys, json, time, uuid, threading, traceback, urllib.parse
+import atexit, collections, os, re, shutil, sys, json, tempfile, time, uuid, threading, traceback, urllib.parse, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,24 +16,151 @@ sys.path.insert(0, HERE)
 import analyzer as A  # noqa: E402
 import build_views as BV  # noqa: E402
 
-MAX_BODY = 200 * 1024 * 1024
+MAX_JSON_BODY = 200 * 1024 * 1024       # 兼容旧版 JSON 请求体上限
+MAX_UPLOAD_FILE = 512 * 1024 * 1024     # 流式上传单文件上限（512MB）
+MAX_SESSION_BYTES = 1536 * 1024 * 1024  # 单会话解压后总量上限（1.5GB）
+MAX_SESSION_FILES = 120
+MAX_SESSIONS = 6
+STREAM_CHUNK = 1024 * 1024              # 1MB 流式分块
+
 RESULTS = {}
 ORDER = []
-LOCK = threading.Lock()
 MAX_RESULTS = 8
+MAX_INDEX_TRIPLES = 10_000_000          # 内存中保留索引的总三元组预算（防连续百万级分析 OOM）
+
+SESSIONS = {}
+SESSION_ORDER = []
+LOCK = threading.Lock()
+_SID_RE = re.compile(r"^[a-f0-9]{8,32}$")
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon"}
 
 
+def _cleanup_dir(d):
+    if d and os.path.isdir(d):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _cleanup_all_sessions():
+    with LOCK:
+        dirs = [s["dir"] for s in SESSIONS.values()]
+        SESSIONS.clear()
+        SESSION_ORDER.clear()
+    for d in dirs:
+        _cleanup_dir(d)
+
+
+atexit.register(_cleanup_all_sessions)
+
+
+def _safe_rel_name(raw_name):
+    s = (raw_name or "").replace("\\", "/").strip()
+    parts = [p.strip() for p in s.split("/") if p.strip() and p.strip() not in (".", "..")]
+    clean = "/".join(parts)
+    clean = re.sub(r"[\x00-\x1f\x7f]+", "", clean)
+    return clean or "unnamed"
+
+
+def _is_junk_member(name):
+    low = name.lower()
+    base = os.path.basename(name)
+    return (
+        name.startswith("__MACOSX")
+        or "/__MACOSX/" in name
+        or base.startswith("._")
+        or base == ".DS_Store"
+        or low.endswith("/")
+    )
+
+
+def _get_or_create_session(sid):
+    evicted = []
+    with LOCK:
+        if sid and _SID_RE.match(sid) and sid in SESSIONS:
+            sess = SESSIONS[sid]
+            sess["ts"] = time.time()
+            return sid, sess
+        new_sid = sid if (sid and _SID_RE.match(sid)) else uuid.uuid4().hex[:12]
+        tdir = tempfile.mkdtemp(prefix=f"kg_viz_{new_sid}_")
+        sess = {
+            "id": new_sid,
+            "dir": tdir,
+            "files": collections.OrderedDict(),
+            "total_bytes": 0,
+            "seq": 0,
+            "ts": time.time(),
+            "lock": threading.Lock(),
+        }
+        SESSIONS[new_sid] = sess
+        SESSION_ORDER.append(new_sid)
+        while len(SESSION_ORDER) > MAX_SESSIONS:
+            old_sid = SESSION_ORDER.pop(0)
+            old_s = SESSIONS.pop(old_sid, None)
+            if old_s:
+                evicted.append(old_s["dir"])
+    for d in evicted:
+        _cleanup_dir(d)
+    return new_sid, sess
+
+
+def _get_session(sid):
+    if not sid or not _SID_RE.match(sid):
+        return None
+    with LOCK:
+        sess = SESSIONS.get(sid)
+        if sess:
+            sess["ts"] = time.time()
+        return sess
+
+
+def _session_file_list(sess):
+    return [{"name": f["name"], "size": f["size"]} for f in sess["files"].values()]
+
+
+def _session_disk_specs(sid):
+    sess = _get_session(sid)
+    if sess is None:
+        raise A.AnalyzeError("上传会话已过期或不存在，请重新选择文件。")
+    with sess["lock"]:
+        specs = [{"name": f["name"], "path": f["path"]} for f in sess["files"].values() if os.path.isfile(f["path"])]
+    if not specs:
+        raise A.AnalyzeError("上传会话中还没有文件，请先选择文件。")
+    return specs
+
+
+def _session_put_file(sess, relname, src_path, size):
+    """在持有 sess['lock'] 时调用：登记物理文件并更新会话配额。"""
+    old = sess["files"].get(relname)
+    old_sz = old["size"] if old else 0
+    if not old and len(sess["files"]) >= MAX_SESSION_FILES:
+        os.unlink(src_path)
+        raise A.AnalyzeError(f"单次最多上传 {MAX_SESSION_FILES} 个文件。")
+    new_total = sess["total_bytes"] - old_sz + size
+    if new_total > MAX_SESSION_BYTES:
+        os.unlink(src_path)
+        raise A.AnalyzeError(f"文件解压后总量超过 {MAX_SESSION_BYTES // 1024 // 1024}MB 上限。")
+    if old and old["path"] != src_path and os.path.isfile(old["path"]):
+        try:
+            os.unlink(old["path"])
+        except OSError:
+            pass
+    sess["files"][relname] = {"name": relname, "path": src_path, "size": size}
+    sess["total_bytes"] = new_total
+
+
 def store_result(payload):
     rid = uuid.uuid4().hex[:12]
     index = payload.pop("_index", None)
+    n_tri = int((index or {}).get("n_triples", 0))
     with LOCK:
-        RESULTS[rid] = {"payload": payload, "index": index}
+        RESULTS[rid] = {"payload": payload, "index": index, "n_triples": n_tri}
         ORDER.append(rid)
         while len(ORDER) > MAX_RESULTS:
+            old = ORDER.pop(0)
+            RESULTS.pop(old, None)
+        while len(ORDER) > 1 and sum(RESULTS[k]["n_triples"] for k in ORDER) > MAX_INDEX_TRIPLES:
             old = ORDER.pop(0)
             RESULTS.pop(old, None)
     return rid
@@ -78,13 +205,107 @@ class Handler(BaseHTTPRequestHandler):
             n = 0
         if n <= 0:
             return {}
-        if n > MAX_BODY:
-            raise A.AnalyzeError("上传内容过大（> 200MB），demo 暂不支持。")
+        if n > MAX_JSON_BODY:
+            self.close_connection = True
+            raise A.AnalyzeError(f"JSON 请求体过大（> {MAX_JSON_BODY // 1024 // 1024}MB），请改用流式上传。")
         raw = self.rfile.read(n)
         try:
             return json.loads(raw.decode("utf-8"))
         except Exception:
             raise A.AnalyzeError("请求不是合法的 JSON。")
+
+    def handle_stream_upload(self, qs):
+        qget = lambda k, default="": (qs.get(k) or [default])[0]
+        try:
+            content_len = int(self.headers.get("Content-Length") or -1)
+        except ValueError:
+            content_len = -1
+        if content_len < 0:
+            self.close_connection = True
+            return self.send_json({"error": "缺少有效的 Content-Length 请求头。"}, 400)
+        if content_len > MAX_UPLOAD_FILE:
+            self.close_connection = True
+            return self.send_json({"error": f"单个文件不能超过 {MAX_UPLOAD_FILE // 1024 // 1024}MB。"}, 413)
+
+        relname = _safe_rel_name(qget("name", "unnamed"))
+        sid, sess = _get_or_create_session(qget("session", ""))
+
+        # 先流式落盘到临时文件（1MB 分块，服务端恒定低内存）
+        with sess["lock"]:
+            sess["seq"] += 1
+            tmp_path = os.path.join(sess["dir"], f"f_{sess['seq']}.dat")
+
+        received = 0
+        try:
+            with open(tmp_path, "wb") as out_f:
+                remaining = content_len
+                while remaining > 0:
+                    chunk = self.rfile.read(min(STREAM_CHUNK, remaining))
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    received += len(chunk)
+                    remaining -= len(chunk)
+        except Exception:
+            if os.path.isfile(tmp_path):
+                os.unlink(tmp_path)
+            raise
+
+        added = []
+        if relname.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(tmp_path) as zf:
+                    with sess["lock"]:
+                        for info in zf.infolist():
+                            if info.is_dir() or info.file_size == 0:
+                                continue
+                            raw_member = info.filename.replace("\\", "/")
+                            if _is_junk_member(raw_member):
+                                continue
+                            # 拒绝 zip-slip 路径穿越
+                            if raw_member.startswith("/") or ".." in raw_member.split("/"):
+                                continue
+                            m_name = _safe_rel_name(raw_member)
+                            if len(sess["files"]) >= MAX_SESSION_FILES and m_name not in sess["files"]:
+                                raise A.AnalyzeError(f"压缩包展开后文件数超过 {MAX_SESSION_FILES} 个上限。")
+                            sess["seq"] += 1
+                            dst_path = os.path.join(sess["dir"], f"f_{sess['seq']}.dat")
+                            m_bytes = 0
+                            old_sz = sess["files"][m_name]["size"] if m_name in sess["files"] else 0
+                            budget = MAX_SESSION_BYTES - (sess["total_bytes"] - old_sz)
+                            try:
+                                with zf.open(info, "r") as zin, open(dst_path, "wb") as zout:
+                                    while True:
+                                        buf = zin.read(STREAM_CHUNK)
+                                        if not buf:
+                                            break
+                                        m_bytes += len(buf)
+                                        if m_bytes > budget:
+                                            raise A.AnalyzeError(f"压缩包解压内容超过 {MAX_SESSION_BYTES // 1024 // 1024}MB 上限。")
+                                        zout.write(buf)
+                            except Exception:
+                                if os.path.isfile(dst_path):
+                                    os.unlink(dst_path)
+                                raise
+                            if m_bytes == 0:
+                                os.unlink(dst_path)
+                                continue
+                            _session_put_file(sess, m_name, dst_path, m_bytes)
+                            added.append({"name": m_name, "size": m_bytes})
+            except zipfile.BadZipFile as e:
+                raise A.AnalyzeError(f"无法解压 {relname}：{e}")
+            finally:
+                if os.path.isfile(tmp_path):
+                    os.unlink(tmp_path)
+        else:
+            with sess["lock"]:
+                _session_put_file(sess, relname, tmp_path, received)
+                added.append({"name": relname, "size": received})
+
+        with sess["lock"]:
+            flist = _session_file_list(sess)
+            tot = sess["total_bytes"]
+        return self.send_json({"session": sid, "added": added, "files": flist, "total_bytes": tot})
 
     # ---------- GET ----------
     def do_GET(self):
@@ -163,15 +384,49 @@ class Handler(BaseHTTPRequestHandler):
                 in_web = False
             if in_web and os.path.isfile(full):
                 return self.send_file(full)
-            if path.startswith("/api/expand/"):
-                rid = path[len("/api/expand/"):]
-                entry = get_entry(rid)
-                if entry is None or not entry.get("index") or entry["index"]["task"] != "lp":
-                    return self.send_json({"error": "结果已过期或不支持展开"}, 404)
-                req = self.read_json()
-                res = A.expand_lp_node(entry["index"], req.get("node", ""), req.get("existing") or [], limit=req.get("limit", 15))
-                return self.send_json(res)
 
+            return self.send_json({"error": "not found"}, 404)
+        except A.AnalyzeError as e:
+            self.send_json({"error": str(e)}, 400)
+        except Exception as e:
+            traceback.print_exc()
+            self.send_json({"error": f"服务器错误：{e}"}, 500)
+
+    # ---------- DELETE ----------
+    def do_DELETE(self):
+        try:
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+            if path.startswith("/api/session/"):
+                sid = path[len("/api/session/"):]
+                name = (qs.get("name") or [""])[0]
+                if name:
+                    sess = _get_session(sid)
+                    if sess is None:
+                        return self.send_json({"ok": True, "files": [], "total_bytes": 0})
+                    with sess["lock"]:
+                        removed = sess["files"].pop(name, None)
+                        if removed:
+                            sess["total_bytes"] = max(0, sess["total_bytes"] - removed["size"])
+                            if os.path.isfile(removed["path"]):
+                                try:
+                                    os.unlink(removed["path"])
+                                except OSError:
+                                    pass
+                        flist = _session_file_list(sess)
+                        tot = sess["total_bytes"]
+                    return self.send_json({"session": sid, "files": flist, "total_bytes": tot})
+                # 删除整个会话
+                old_dir = None
+                with LOCK:
+                    old_s = SESSIONS.pop(sid, None)
+                    if sid in SESSION_ORDER:
+                        SESSION_ORDER.remove(sid)
+                    if old_s:
+                        old_dir = old_s["dir"]
+                _cleanup_dir(old_dir)
+                return self.send_json({"ok": True})
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             traceback.print_exc()
@@ -180,15 +435,24 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         try:
-            path = self.path.split("?", 1)[0]
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/upload":
+                return self.handle_stream_upload(qs)
+
             if path == "/api/inspect":
                 req = self.read_json()
-                res = A.inspect_files(req.get("files") or [])
+                sid = req.get("session")
+                files = _session_disk_specs(sid) if sid else (req.get("files") or [])
+                res = A.inspect_files(files)
                 return self.send_json(res)
 
             if path == "/api/analyze":
                 req = self.read_json()
-                files = req.get("files") or []
+                sid = req.get("session")
+                files = _session_disk_specs(sid) if sid else (req.get("files") or [])
                 if not files:
                     raise A.AnalyzeError("没有收到文件。")
                 task = req.get("task")
@@ -229,11 +493,13 @@ def main():
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
     print(f"上传可视化 demo 已启动： http://{host}:{port}")
-    print("按 Ctrl+C 停止；数据只在内存中处理，不会写入磁盘。")
+    print("按 Ctrl+C 停止；流式上传缓存存于系统临时目录并在退出时自动清理。")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止。")
+    finally:
+        _cleanup_all_sessions()
 
 
 if __name__ == "__main__":
