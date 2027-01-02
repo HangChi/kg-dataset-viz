@@ -60,11 +60,13 @@ ROLE_LABELS = {
 CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+REL_HEAD_WORDS = {"r", "rel", "relation", "predicate", "p", "edge", "label", "verb", "type"}
 HEAD_WORDS = {
     "h", "head", "subject", "subj", "source", "src", "s", "entity", "from", "e1", "entity1", "node1", "u",
-    "r", "rel", "relation", "predicate", "p", "edge", "label", "verb",
+    "r", "rel", "relation", "predicate", "p", "edge", "label", "verb", "type",
     "t", "tail", "object", "obj", "target", "dst", "o", "to", "e2", "entity2", "node2", "v",
     "left", "right", "id1", "id2", "l", "a", "b", "id", "name",
+    "time", "timestamp", "ts", "date", "year", "start", "end",
 }
 
 
@@ -259,19 +261,31 @@ def detect_layout(f_or_text, _preloaded_lines=None):
     else:
         _, sep, label, mode, freq = best
 
-    # 表头识别
+    # 表头识别（防无表头数据首行出现单字母实体 A / B 误判为表头）
     first = [p.strip().lower() for p in split_fields(lines[0], sep)]
     header = False
     order = None
     if len(first) == mode and mode >= 2:
-        # 至少两个字段是已知列名，且整行不全是纯数字
         hits = sum(1 for p in first if p in HEAD_WORDS)
         numeric = sum(1 for p in first if re.fullmatch(r"-?\d+(\.\d+)?", p))
-        if hits >= 2 and numeric == 0:
+        has_rel_kw = any(p in REL_HEAD_WORDS for p in first)
+        # 抽检后续数据行：若首行字段值在后续行中反复出现，说明它是数据而非列名
+        tail_vals = [set() for _ in range(mode)]
+        for l_next in lines[1:60]:
+            ps_next = split_fields(l_next, sep)
+            if len(ps_next) == mode:
+                for ci in range(mode):
+                    tail_vals[ci].add(ps_next[ci].strip().lower())
+        reappears = sum(1 for ci in range(mode) if first[ci] in tail_vals[ci])
+        if numeric == 0 and reappears == 0 and (
+            (mode == 2 and hits == 2)
+            or (mode == 3 and ((hits >= 2 and has_rel_kw) or hits == 3))
+            or (mode >= 4 and hits >= 3)
+        ):
             header = True
             if mode == 3:
                 ih = next((i for i, p in enumerate(first) if p in {"h", "head", "subject", "subj", "source", "src", "s", "entity", "from", "e1", "entity1", "u"}), None)
-                ir = next((i for i, p in enumerate(first) if p in {"r", "rel", "relation", "predicate", "p", "edge", "label", "verb"}), None)
+                ir = next((i for i, p in enumerate(first) if p in {"r", "rel", "relation", "predicate", "p", "edge", "label", "verb", "type"}), None)
                 it = next((i for i, p in enumerate(first) if p in {"t", "tail", "object", "obj", "target", "dst", "o", "to", "e2", "entity2", "v"}), None)
                 if ih is not None and ir is not None and it is not None and len({ih, ir, it}) == 3:
                     order = [ih, ir, it]
@@ -1865,7 +1879,10 @@ def analyze(files, mapping=None, task=None, dataset_name=None):
 # ------------------------------------------------------------------
 # 全图动态探索：实体搜索 / 动态子图 / 展开邻居 / 最短推理路径（CSR 零字典拷贝）
 # ------------------------------------------------------------------
-def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx):
+MAX_SUBGRAPH_LINKS = 900  # 稠密 200~300 节点子图的 SVG 边预算上限，防止浏览器掉帧
+
+
+def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=None, max_links=MAX_SUBGRAPH_LINKS):
     pe = collections.OrderedDict()
     for u in sub_ids:
         for k in range(int(out_ptr[u]), int(out_ptr[u + 1])):
@@ -1883,8 +1900,13 @@ def _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx):
         h0, r0, t0 = uniq[0]
         r0_s = i2r[r0]
         rels = [{"r": _short_rel(i2r[rr]), "full": i2r[rr], "dir": 1 if hh == h0 else -1} for hh, rr, tt in uniq]
-        links.append({"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0_s), "rt": r0_s, "full": r0_s, "rels": rels})
-    return links
+        prio = (1 if (seed_u is not None and (h0 == seed_u or t0 == seed_u)) else 0, len(rels))
+        links.append((prio, {"s": nidx[h0], "t": nidx[t0], "r": _short_rel(r0_s), "rt": r0_s, "full": r0_s, "rels": rels}))
+    total_links = len(links)
+    if max_links and total_links > max_links:
+        links.sort(key=lambda x: (-x[0][0], -x[0][1]))
+        links = links[:max_links]
+    return [item for _, item in links], total_links
 
 
 def _collect_eval_from_csr(sub_ids, eval_ptr, eval_dst, eval_rel, eval_sp, i2r, nidx, limit=80):
@@ -2082,12 +2104,13 @@ def _pack_lp_subgraph(index, sub_ids, type_map, seed_u, desc_prefix, custom_type
         show_lbl = is_center or (t_lbl in ("路径节点", "扩展邻居")) or (t_lbl == "1 跳邻居" and len(node_list) <= 120) or (d >= dense_lbl_min)
         nodes.append({"id": i2e[u], "n": names[u], "t": t_lbl, "c": comm_of.get(u, 0),
                       "d": d, "g": int(deg[u]), "r": r, "lbl": show_lbl})
-    links = _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx)
+    links, total_links = _merge_lp_induced_csr(sub_ids, out_ptr, out_dst, out_rel, i2r, nidx, seed_u=seed_u)
     eval_links = _collect_eval_from_csr(
         sub_ids, index["eval_ptr"], index["eval_dst"], index["eval_rel"], index["eval_sp"], i2r, nidx
     )
     raw_tris = sum(len(l["rels"]) for l in links)
-    desc = (f"{desc_prefix}：共 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边（合并自 <b>{raw_tris}</b> 条训练集三元组）、"
+    trim_note = f"（稠密子图按中心优先裁剪显示 {len(links):,}/{total_links:,} 条边以保流畅）" if total_links > len(links) else ""
+    desc = (f"{desc_prefix}：共 <b>{len(nodes)}</b> 个实体、<b>{len(links)}</b> 条展示边{trim_note}（合并自 <b>{raw_tris}</b> 条训练集三元组）、"
             f"<b>{len(comms)}</b> 个社区" + (f"；另含 <b>{len(eval_links)}</b> 条 Valid/Test 边。" if eval_links else "。"))
     return {"nodes": nodes, "links": links, "eval_links": eval_links, "seed": i2e[seed_u], "seed_name": names[seed_u],
             "desc": desc, "types": graph_types, "n_comms": len(comms), "comm_sizes": [len(c) for c in comms]}

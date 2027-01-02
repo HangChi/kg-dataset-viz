@@ -497,17 +497,24 @@ function hideTip(){ tip.style('opacity', 0); }
     const W = 580, H = 384, m = {t:16, r:22, l:50, b:44};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const maxk = Math.max(2, d3.max(data, d => d.k)), minp = Math.min(0.9, d3.min(data, d => d.p));
+    const yMin = Math.max(1e-8, minp * 0.65);
     const x = d3.scaleLog().domain([1, maxk]).range([0, iw]);
-    const y = d3.scaleLog().domain([Math.max(1e-6, minp * 0.65), 1]).range([ih, 0]);
+    const y = d3.scaleLog().domain([yMin, 1]).range([ih, 0]);
     const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
     const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
-    [1, .1, .01, .001].filter(v => v >= minp * 0.65).forEach(v => {
+    const yTicks = [];
+    for (let e = 0; Math.pow(10, e) >= yMin; e--) yTicks.push(Math.pow(10, e));
+    yTicks.forEach(v => {
+      const lbl = v === 1 ? '1' : (v >= 0.001 ? String(v).replace('0.', '.') : '1e' + Math.round(Math.log10(v)));
       g.append('line').attr('x1', 0).attr('x2', iw).attr('y1', y(v)).attr('y2', y(v)).attr('stroke', '#eee9de');
-      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(v === 1 ? '1' : String(v).replace('0.', '.'));
+      g.append('text').attr('class', 'tick').attr('x', -8).attr('y', y(v)).attr('dy', '.35em').attr('text-anchor', 'end').text(lbl);
     });
-    [1, 10, 100, 1000, 10000].filter(v => v <= maxk).forEach(v => {
+    const xTicks = [];
+    for (let v = 1; v <= maxk; v *= 10) xTicks.push(v);
+    xTicks.forEach(v => {
+      const lbl = v >= 1e6 ? (v / 1e6) + 'M' : (v >= 1e5 ? (v / 1e3) + 'K' : fmt(v));
       g.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', 0).attr('y2', ih).attr('stroke', '#f4f0e7');
-      g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 18).attr('text-anchor', 'middle').text(fmt(v));
+      g.append('text').attr('class', 'tick').attr('x', x(v)).attr('y', ih + 18).attr('text-anchor', 'middle').text(lbl);
     });
     g.append('text').attr('class', 'axis-t').attr('x', iw).attr('y', ih + 36).attr('text-anchor', 'end').text('无向度 k · 对数刻度');
     g.append('text').attr('class', 'axis-t').attr('x', 0).attr('y', -6).text('P(deg ≥ k)');
