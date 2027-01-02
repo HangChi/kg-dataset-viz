@@ -243,10 +243,12 @@ async function addFiles(list){
   if (!arr.length) return;
   msg("正在读取文件…");
   let skipped = [];
-  for (const f of arr){
+  for (const item of arr){
+    const f = item && item.file ? item.file : item;
+    if (!f) continue;
+    const path = (item && item.path) || f.webkitRelativePath || f.name;
     if (FILES.length >= MAX_FILES){ skipped.push(f.name + "（超过 60 个）"); continue; }
-    const path = f.webkitRelativePath || f.name;
-    if (IMG_RE.test(f.name)) continue;
+    if (f.name === ".DS_Store" || f.name.startsWith("._") || IMG_RE.test(f.name)) continue;
     if (f.size > MAX_FILE){ skipped.push(f.name + "（超过 60MB）"); continue; }
     if (FILES.some(x => x.name === path)) continue;
     try {
@@ -367,10 +369,41 @@ $("f-zip").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
 const drop = $("drop");
 ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", e => {
+async function collectEntry(entry, prefix, out){
+  if (!entry) return;
+  if (entry.isFile){
+    await new Promise(resolve => {
+      entry.file(
+        file => { out.push({file, path: prefix ? prefix + "/" + file.name : file.name}); resolve(); },
+        () => resolve()
+      );
+    });
+  } else if (entry.isDirectory){
+    const reader = entry.createReader();
+    const nextPrefix = prefix ? prefix + "/" + entry.name : entry.name;
+    while (true){
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch || !batch.length) break;
+      for (const child of batch){
+        if (out.length >= MAX_FILES * 2) return;
+        await collectEntry(child, nextPrefix, out);
+      }
+    }
+  }
+}
+
+drop.addEventListener("drop", async e => {
   const dt = e.dataTransfer;
   if (!dt) return;
-  if (dt.files && dt.files.length) addFiles(dt.files);
+  const items = dt.items ? Array.from(dt.items) : [];
+  const entries = items.map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (entries.length){
+    const collected = [];
+    for (const ent of entries) await collectEntry(ent, "", collected);
+    if (collected.length) await addFiles(collected);
+    return;
+  }
+  if (dt.files && dt.files.length) await addFiles(dt.files);
 });
 
 $("task-seg").querySelectorAll("button").forEach(b => {
