@@ -29,14 +29,15 @@ out/*/base.json（只读 meta 字段）
       ▼
 index.html
 
-浏览器（拖拽 / 选文件 / zip）
-      │  POST /api/inspect  →  upload_demo/analyzer.py: inspect_files
-      │  POST /api/analyze  →  upload_demo/analyzer.py: analyze
+浏览器（拖拽 / 选文件 / 文件夹 / zip）
+      │  POST /api/upload?session=...   →  1MB 分块流式落盘（zip 流式安全解压）
+      │  POST /api/inspect {session}    →  upload_demo/analyzer.py: inspect_files（头部 120 行嗅探 + 二进制行数统计）
+      │  POST /api/analyze {session}    →  upload_demo/analyzer.py: analyze（流式 int32/CSR + kg_engine）
       ▼
-upload_demo/server.py 内存（最多 8 份结果）
-      │  GET /api/result/<id>
+upload_demo/server.py 内存（最多 8 份结果 & ≤ 1,000 万索引三元组预算）
+      │  GET /api/result/<id> · /api/search · /api/subgraph · /api/path · /api/export · POST /api/expand
       ▼
-upload_demo/web/lp.html | ea.html（fetch 结果渲染；由 build_views.py 从 scripts/ 模板派生）
+upload_demo/web/lp.html | ea.html（fetch 结果渲染 + 全图动态探索；由 build_views.py 从 scripts/ 模板派生）
 ```
 
 ## 2. 目录与模块职责
@@ -47,7 +48,8 @@ upload_demo/web/lp.html | ea.html（fetch 结果渲染；由 build_views.py 从 
 |---|---|---|
 | `prepare_data.py` | 把 `data/` 下各来源的原始文件整理成统一格式；WN 系用 NLTK WordNet 按 synset offset 还原名称（按关系词性投票消歧） | 原始 CSV / txt → `data/<DS>/{train,valid,test}.txt`、`names.json`、`defs.json` |
 | `datasets.py` | 5 个链路预测数据集的配置：目录、论文、关系中文注释（`FB15K_GLOSS` / `WN_GLOSS` / `YAGO_GLOSS`）、子图种子、epochs、以及给页面用的图注文案 | 配置常量，被 `pipeline.py`、`build_ds.py`、`build_index.py` 引用 |
-| `pipeline.py <KEY>` | 通用链路预测流水线：解析 → 统计与质量检查 → 2 跳子图 + Louvain → NumPy TransE 训练与过滤评测 → 全图 Louvain → t-SNE 采样投影 | `data/<KEY>/*` → `out/<KEY>/{base,scatter,transe_metrics}.json`、`emb.npz` |
+| `kg_engine.py` | 百万级知识图谱向量化计算内核（NumPy `int32`/`int64` + SciPy `csgraph`）：CSR 邻接表构建、连通分量、对数采样 CCDF、关系基数、测试泄漏与对称/逆关系模式检测、无向边去重、EA 结构同构度 | 共享内核，被 `pipeline.py`、`ea_pipeline.py`、`upload_demo/analyzer.py` 调用 |
+| `pipeline.py <KEY>` | 通用链路预测流水线（支持 `--base-only`）：流式 `int32` 解析 → 向量化统计/诊断 → CSR 2 跳子图 + Louvain → NumPy TransE 训练与批量矩阵过滤评测 → 核心图 Louvain → t-SNE 采样投影 | `data/<KEY>/*` → `out/<KEY>/{base,scatter,transe_metrics}.json`、`emb.npz` |
 | `template_gen.html` | 链路预测页面模板：`__TITLE__`、`__H1__`、`__LEAD__`、`__CHIPS__`、`__DATA__`、`__D3__` 占位符；内联 CSS 与渲染 JS | 模板 |
 | `build_ds.py [KEY…]` | 读 `out/<KEY>/*.json` 与 d3，注入模板生成页面（`PAGES` 字典里含 FB15k / WN18RR / WN18 / YAGO3-10） | → `<slug>-kg-viz.html` |
 | `ea_pipeline.py <zh\|ja\|fr>` | 实体对齐流水线：解析 `ent_ids` / `rel_ids` / `triples` / `att_triples` / `train,valid,test_links` / `translated_name.json`；统计两侧规模、度分布、关系频次、名称相似度、度数散点、样例对；构建双图对齐子图（种子对 + 两侧 2 跳 + 对齐补全） | `data/DBP15K_<LANG>_EN/` → `out/EA_<LANG>_EN/base.json` |
@@ -61,10 +63,10 @@ upload_demo/web/lp.html | ea.html（fetch 结果渲染；由 build_views.py 从 
 
 | 文件 | 职责 |
 |---|---|
-| `server.py` | 标准库 `ThreadingHTTPServer`。`GET /`、`/lp.html`、`/ea.html`、`/d3.min.js`（来自 `vendor/`）、`/api/result/<id>`；`POST /api/inspect`、`/api/analyze`、`/api/example`。请求体是 JSON（文件以文本或 zip 的 base64 传输，不依赖 multipart）。结果存在内存 dict（最多 8 个，FIFO 淘汰） |
-| `analyzer.py` | 核心：① `expand_files` 解开 zip（跳过目录、`__MACOSX`、非文本）；② `detect_layout` 探测分隔符（tab / 逗号 / 分号 / 竖线 / 空白，要求 ≥80% 行同列数）与表头（≥2 个已知列名且无纯数字）；③ `inspect_files` 分类每个文件的 kind（triple / pairs / ent_ids / rel_ids / names / trans / attr / json）、侧向（1/2）、划分（train/valid/test），据此判定任务并给出 `role`、`role_lp`、`role_ea`；④ `analyze_lp` / `analyze_ea` 产出与离线模板兼容的 JSON |
-| `build_views.py` | 从 `scripts/template_gen.html` → `web/lp.html`、`scripts/ea_template.html` → `web/ea.html` 做定点替换（见 §5）；所有替换都有断言，模板改动导致替换失败会直接报错 |
-| `web/index.html` | 上传向导单页（文件读取、base64、inspect、角色表、预览、任务切换、示例按钮） |
+| `server.py` | 标准库 `ThreadingHTTPServer`。支持流式上传会话（`POST /api/upload` 1MB 分块落盘 + 防 zip-slip 流式解压、`DELETE /api/session/<sid>`）、`POST /api/inspect` / `/api/analyze`（支持 `{session}` 与旧版 `{files}`）、全图探索（`/api/search` `/api/subgraph` `/api/expand` `/api/path`）与单文件离线导出（`/api/export/<id>`）。结果缓存限 8 份且索引总三元组预算 1,000 万，退出时自动清理临时目录 |
+| `analyzer.py` | 核心：① 流式磁盘文件抽象（支持 `path` 与兼容 `text`），`inspect_files` 只读头部 120 行并用 256KB 二进制块统计行数；② `analyze_lp` / `analyze_ea` 直接流式编码为紧凑 `int32` 数组与 CSR 索引，复用 `scripts/kg_engine.py` 向量化计算全量统计、泄漏与关系模式、结构同构度、核心子图 Louvain 与 Hub-PCA；③ 全图动态探索（CSR 子图抽取、节点按需展开上限 300、双向 BFS 最短路径） |
+| `build_views.py` | 从 `scripts/template_gen.html` → `web/lp.html`、`scripts/ea_template.html` → `web/ea.html` 做定点替换并注入全图探索栏（含 LP 节点上限 62/120/200/300 与 EA 单侧上限 18/30/45），同时提供 `export_offline_html()` |
+| `web/index.html` | 上传向导单页（流式 `File` 直传 `/api/upload` + 实时进度、单文件 512MB / 总量 1.5GB 上限、自定义数据集名、角色表、预览、任务切换、示例按钮） |
 | `web/lp.html`、`web/ea.html` | 由 `build_views.py` 生成的结果页，**不要手改**，改模板后重跑脚本 |
 | `test_demo.js` | 端到端冒烟：两个示例 + 自定义 CSV（带表头）+ kg1/kg2/pairs；校验 console 无错误、无外部请求；截图写到 `out/shots/upload_demo/` |
 
@@ -161,12 +163,10 @@ graph       nodes[{id:"A<eid>", eid, n, s:"A"|"B", d, g, r, lbl, attrs[], desc, 
 
 ## 6. 上传 demo 的服务端要点
 
-- 请求与相应都是 JSON：分析两次（inspect 拿预览与角色，analyze 带 `mapping` 重传文件内容），不引入 multipart；
-- `expand_files` 负责 zip 解压（`zipfile`，跳过 `__MACOSX`、`._*`、`.DS_Store`、目录与空文件）；总文本上限 120MB，单文件由前端限制 60MB，最多 60 个文件；
-- `_specs_from_request` 用 `(files, mapping)` 重建带角色/分隔符/表头/列序的 spec；角色最终取值 `mapping[name]`，否则用自动猜测；
-- `analyze()` 返回：LP → `{task:"lp", base, scatter}`；EA → `{task:"ea", base}`；错误以 `AnalyzeError` → HTTP 400 JSON `{error}`；
-- `server.py` 结果缓存 `RESULTS`（`MAX_RESULTS=8`，FIFO），`/api/result/<id>` 过期返回 404；
-- 内置示例 `analyzer.example_payload("fb15k237" | "dbp15k_zh")` 直接从 `data/` 取文件并带角色，免上传跑通两条链路。
+- **流式上传会话**：前端通过 `POST /api/upload?session=<sid>&name=<relpath>` 直接发送原始 `File` 流（零 `file.text()` / base64、零重复传输），服务端按 1MB 分块落盘至系统临时目录（单文件 ≤ 512MB，单会话解压总量 ≤ 1.5GB，最多 120 个文件，zip 边解压边校验配额并防御 zip-slip），`DELETE /api/session/<sid>` 与服务退出时自动清理；
+- **向后兼容**：`/api/inspect` 与 `/api/analyze` 优先读取 `{session}` 磁盘文件，仍兼容旧版 `{files: [{name, text|b64}]}` JSON 请求体；
+- **紧凑索引与内存预算**：`analyze()` 除返回前端展示 JSON 外，还构建紧凑 `int32`/CSR 全图索引 `_index` 供 `/api/search`、`/api/subgraph`、`/api/expand`、`/api/path` 毫秒级响应（150 万三元组索引约 55MB）；`RESULTS` 同时受 `MAX_RESULTS=8` 与 `MAX_INDEX_TRIPLES=10_000_000` 约束，防止连续百万级分析 OOM；
+- 内置示例 `analyzer.example_payload("fb15k237" | "dbp15k_zh")` 直接传递 `data/` 磁盘路径流式读取，免上传跑通两条链路。
 
 ## 7. 验证方式
 
@@ -176,13 +176,17 @@ graph       nodes[{id:"A<eid>", eid, n, s:"A"|"B", d, g, r, lbl, attrs[], desc, 
 | 上传 demo | `python3 upload_demo/server.py` 后 `NODE_PATH=<node_modules> node upload_demo/test_demo.js`：示例 LP/EA + 自定义上传，断言 `console issues: none` 与 `external requests: 0` |
 | 单模块 | `python3 upload_demo/analyzer.py fb15k237` 或 `downloaded 的 data` 直接跑一遍打印统计摘要；`python3 -c "import ast; ast.parse(...)"` 语法检查 |
 
-## 8. 规模与耗时参考（本机）
+## 8. 规模与耗时参考（本机实测）
 
-| 操作 | 数据 | 耗时 |
+| 操作 | 数据规模 | 耗时 |
 |---|---|---|
-| `pipeline.py FB15k-237` 全流程（含 120 epochs TransE + t-SNE） | 14.5k 实体 / 31 万三元组 | 约 2–5 分钟（TransE 为 NumPy 实现） |
-| `ea_pipeline.py zh` | 1.9 万实体 / 16 万三元组 / 1.5 万对齐对 | 约 1 秒 |
-| 上传 demo `analyze`：FB15k-237 示例（全量统计 + 子图 + Louvain + 结构投影） | 同上 | 约 2.5–3 秒 |
-| 上传 demo `analyze`：DBP15K ZH 示例 | 同上 | 约 0.6 秒 |
+| `pipeline.py FB15k --base-only` | 1.5 万实体 / 1,345 关系 / 59.2 万三元组 | ~1.1 秒 |
+| `pipeline.py YAGO3-10 --base-only` | 12.3 万实体 / 37 关系 / 108.9 万三元组 | ~2.2 秒 |
+| `ea_pipeline.py zh` | 1.9 万实体 / 16 万三元组 / 1.5 万对齐对 | ~1.6 秒 |
+| 上传 demo `analyze`：FB15k-237 示例 | 1.45 万实体 / 31 万三元组 | ~1.5 秒（嗅探 ~16ms） |
+| 上传 demo `analyze`：DBP15K ZH 示例 | 3.9 万实体 / 16 万三元组 / 1.5 万对齐对 | ~0.3 秒 |
+| 上传 demo `analyze`：YAGO3-10（实测） | 12.3 万实体 / 108.9 万三元组 | ~3.2 秒（嗅探 ~28ms，250 节点子图 ~11ms，路径查询 ~9ms） |
+| 上传 demo 合成压测：150 万三元组 LP | 19.7 万实体 / 150 万三元组 | ~5.5 秒（上传 10ms，嗅探 14ms，搜索 2ms，250 节点子图 15ms） |
+| 上传 demo 合成压测：100 万三元组 EA | 20 万实体 / 100 万三元组 / 6 万对齐对 | ~1.0 秒（上传 10ms，嗅探 10ms，88 节点双图 4ms） |
 
 > 备注：`data/` 不随仓库分发；没有 `data/` 时上传 demo 的示例按钮不可用（其余上传功能仍正常），离线页面仍可直接打开。
