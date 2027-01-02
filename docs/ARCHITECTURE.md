@@ -29,15 +29,16 @@ out/*/base.json（只读 meta 字段）
       ▼
 index.html
 
-浏览器（拖拽 / 选文件 / 文件夹 / zip）
-      │  POST /api/upload?session=...   →  1MB 分块流式落盘（zip 流式安全解压）
-      │  POST /api/inspect {session}    →  upload_demo/analyzer.py: inspect_files（头部 120 行嗅探 + 二进制行数统计）
-      │  POST /api/analyze {session}    →  upload_demo/analyzer.py: analyze（流式 int32/CSR + kg_engine）
+浏览器（拖拽 / 选文件 / 文件夹 / zip / .gz / .nt / .npz）
+      │  POST /api/upload?session=...   →  XHR 带进度/取消；1MB 分块流式落盘（zip/.gz 防炸弹流式解压，30 分钟 TTL 回收）
+      │  POST /api/inspect {session}    →  upload_demo/analyzer.py: inspect_files（UTF-8/GB18030 自动识别 + 头部 120 行嗅探）
+      │  POST /api/analyze_async        →  后台线程执行 analyze（Semaphore(2) 限流）+ GET /api/job/<jid> 轮询阶段进度
       ▼
 upload_demo/server.py 内存（最多 8 份结果 & ≤ 1,000 万索引三元组预算）
-      │  GET /api/result/<id> · /api/search · /api/subgraph · /api/path · /api/export · POST /api/expand
+      │  /api/result · /api/search · /api/subgraph(支持 t_min/t_max) · /api/community_subgraph · /api/path
+      │  /api/expand · /api/report · /api/clean · /api/benchmarks · GET/POST /api/export
       ▼
-upload_demo/web/lp.html | ea.html（fetch 结果渲染 + 全图动态探索；由 build_views.py 从 scripts/ 模板派生）
+upload_demo/web/lp.html | ea.html（fetch 结果渲染 + 三级宏观视角下钻 + 工具弹窗；由 build_views.py 派生）
 ```
 
 ## 2. 目录与模块职责
@@ -48,7 +49,7 @@ upload_demo/web/lp.html | ea.html（fetch 结果渲染 + 全图动态探索；�
 |---|---|---|
 | `prepare_data.py` | 把 `data/` 下各来源的原始文件整理成统一格式；WN 系用 NLTK WordNet 按 synset offset 还原名称（按关系词性投票消歧） | 原始 CSV / txt → `data/<DS>/{train,valid,test}.txt`、`names.json`、`defs.json` |
 | `datasets.py` | 5 个链路预测数据集的配置：目录、论文、关系中文注释（`FB15K_GLOSS` / `WN_GLOSS` / `YAGO_GLOSS`）、子图种子、epochs、以及给页面用的图注文案 | 配置常量，被 `pipeline.py`、`build_ds.py`、`build_index.py` 引用 |
-| `kg_engine.py` | 百万级知识图谱向量化计算内核（NumPy `int32`/`int64` + SciPy `csgraph`）：CSR 邻接表构建、连通分量、对数采样 CCDF、关系基数、测试泄漏与对称/逆关系模式检测、无向边去重、EA 结构同构度 | 共享内核，被 `pipeline.py`、`ea_pipeline.py`、`upload_demo/analyzer.py` 调用 |
+| `kg_engine.py` | 百万级知识图谱向量化计算内核（NumPy `int32`/`int64` + SciPy `csgraph`/`sparse`）：CSR 邻接表（含时序 `build_csr_with_ts`）、连通分量、对数采样 CCDF、关系基数、测试泄漏与对称/逆关系模式检测、关系 Schema 骨架图（`compute_schema_graph_vec`）、社区超图（`compute_comm_supergraph_vec`）、无向边去重、EA 结构同构度 | 共享内核，被 `pipeline.py`、`ea_pipeline.py`、`upload_demo/analyzer.py` 调用 |
 | `pipeline.py <KEY>` | 通用链路预测流水线（支持 `--base-only`）：流式 `int32` 解析 → 向量化统计/诊断 → CSR 2 跳子图 + Louvain → NumPy TransE 训练与批量矩阵过滤评测 → 核心图 Louvain → t-SNE 采样投影 | `data/<KEY>/*` → `out/<KEY>/{base,scatter,transe_metrics}.json`、`emb.npz` |
 | `template_gen.html` | 链路预测页面模板：`__TITLE__`、`__H1__`、`__LEAD__`、`__CHIPS__`、`__DATA__`、`__D3__` 占位符；内联 CSS 与渲染 JS | 模板 |
 | `build_ds.py [KEY…]` | 读 `out/<KEY>/*.json` 与 d3，注入模板生成页面（`PAGES` 字典里含 FB15k / WN18RR / WN18 / YAGO3-10） | → `<slug>-kg-viz.html` |
@@ -63,10 +64,10 @@ upload_demo/web/lp.html | ea.html（fetch 结果渲染 + 全图动态探索；�
 
 | 文件 | 职责 |
 |---|---|
-| `server.py` | 标准库 `ThreadingHTTPServer`。支持流式上传会话（`POST /api/upload` 1MB 分块落盘 + 防 zip-slip 流式解压、`DELETE /api/session/<sid>`）、`POST /api/inspect` / `/api/analyze`（支持 `{session}` 与旧版 `{files}`）、全图探索（`/api/search` `/api/subgraph` `/api/expand` `/api/path`）与单文件离线导出（`/api/export/<id>`）。结果缓存限 8 份且索引总三元组预算 1,000 万，退出时自动清理临时目录 |
-| `analyzer.py` | 核心：① 流式磁盘文件抽象（支持 `path` 与兼容 `text`），`inspect_files` 只读头部 120 行并用 256KB 二进制块统计行数；② `analyze_lp` / `analyze_ea` 直接流式编码为紧凑 `int32` 数组与 CSR 索引，复用 `scripts/kg_engine.py` 向量化计算全量统计、泄漏与关系模式、结构同构度、核心子图 Louvain 与 Hub-PCA；③ 全图动态探索（CSR 子图抽取、节点按需展开上限 300、双向 BFS 最短路径） |
-| `build_views.py` | 从 `scripts/template_gen.html` → `web/lp.html`、`scripts/ea_template.html` → `web/ea.html` 做定点替换并注入全图探索栏（含 LP 节点上限 62/120/200/300 与 EA 单侧上限 18/30/45），同时提供 `export_offline_html()` |
-| `web/index.html` | 上传向导单页（流式 `File` 直传 `/api/upload` + 实时进度、单文件 512MB / 总量 1.5GB 上限、自定义数据集名、角色表、预览、任务切换、示例按钮） |
+| `server.py` | 标准库 `ThreadingHTTPServer`。支持流式上传会话（`POST /api/upload` 1MB 分块落盘 + zip/.gz 流式安全解压、30 分钟空闲 TTL 自动回收、`DELETE /api/session/<sid>`）、`POST /api/inspect`、异步分析任务（`POST /api/analyze_async` + `GET /api/job/<jid>`，内置 `Semaphore(2)` 并发保护，仍兼容同步 `/api/analyze`）、全图探索（`/api/search` `/api/subgraph` `/api/community_subgraph` `/api/expand` `/api/path`）、数据清洗导出（`POST /api/clean/<id>`）、LaTeX/MD/JSON 报告（`GET /api/report/<id>`）、基准库对比（`GET /api/benchmarks`）与当前子图离线 HTML 导出（`GET`/`POST /api/export/<id>`）。结果缓存限 8 份且索引总三元组预算 1,000 万 |
+| `analyzer.py` | 核心：① 流式文件抽象（支持 `.gz`、UTF-8/GB18030 自动识别、N-Triples/N-Quads、4 列时序四元组与 `.npz` 嵌入），表头防误判嗅探；② `analyze_lp` / `analyze_ea` 流式编码为 `int32` 与 CSR 索引，复用 `kg_engine.py` 计算统计、Schema 骨架图、社区超图、时序演化、自定义嵌入 PCA、模型预测错误分析与基准画像；③ 懒构建首字符分桶搜索索引、种子优先 900 边预算子图抽取、时间窗切片、社区下钻、双向 BFS 最短路径、一键向量化清洗与多格式报告生成 |
+| `build_views.py` | 从 `scripts/template_gen.html` → `web/lp.html`、`scripts/ea_template.html` → `web/ea.html` 做定点替换并注入全图探索栏（LP 节点上限 62/120/200/300 + 时序窗口 + 社区下钻；EA 单侧 18/30/45）及基准对比 / 体检报告 / 一键清洗弹窗，提供 `export_offline_html()` |
+| `web/index.html` | 上传向导单页（XHR 流式上传 + 实时速率/取消按钮 + 异步分析阶段进度条；支持 `.gz`/`.nt`/`.nq`/`.npz`/`.zip`；单文件 512MB / 总量 1.5GB 上限；自定义数据集名、角色表含 `lp_emb`/`lp_preds`、预览、任务切换、示例按钮） |
 | `web/lp.html`、`web/ea.html` | 由 `build_views.py` 生成的结果页，**不要手改**，改模板后重跑脚本 |
 | `test_demo.js` | 端到端冒烟：两个示例 + 自定义 CSV（带表头）+ kg1/kg2/pairs；校验 console 无错误、无外部请求；截图写到 `out/shots/upload_demo/` |
 
@@ -91,8 +92,13 @@ top_entities[{name, mid, deg}]
 components  {count, largest, largest_pct, sizes}
 checks      items[{cls:""|"warn", html}] / dup_cross_split / self_loops / deg1_entities /
             test_unseen_entities / test_unseen_triples / test_unseen_relations
+diagnostics leakage / patterns / summary
+schema_graph{nodes[{id, n, cnt, nh, nt, card, r}], links[{s, t, w, pct, kind, label}]}
+comm_graph  {nodes[{ci, n, name, size, intra, top_rel, r}], links[{s, t, w}]}   # 上传模式
+temporal    {available, fmt, min_label, max_label, extrapolation, overlap_pct, timeline[{lo,hi,label,train,valid,test}]}
+error_analysis{available, overall{n,mrr,h1,h3,h10,mr}, by_degree[], worst_rels[], hard_cases[]}
 graph       nodes[{id, n, t:类型, c:社区, d:子图度, g:全图度, r:半径, lbl, def?}]
-            links[{s, t, r:短名, rt, full}] / seed / seed_name / desc / types / n_comms / comm_sizes
+            links[{s, t, r:短名, rt, full, rels[]}] / eval_links[] / seed / seed_name / desc / types / n_comms / comm_sizes / trimmed?
 ```
 
 `scatter.json`：`points[{x,y,c,d,n,m}]`、`comms[{id,name,size}]`、`perplexity`、`dim`、`topn`、`per`、`rest`。
@@ -163,9 +169,9 @@ graph       nodes[{id:"A<eid>", eid, n, s:"A"|"B", d, g, r, lbl, attrs[], desc, 
 
 ## 6. 上传 demo 的服务端要点
 
-- **流式上传会话**：前端通过 `POST /api/upload?session=<sid>&name=<relpath>` 直接发送原始 `File` 流（零 `file.text()` / base64、零重复传输），服务端按 1MB 分块落盘至系统临时目录（单文件 ≤ 512MB，单会话解压总量 ≤ 1.5GB，最多 120 个文件，zip 边解压边校验配额并防御 zip-slip），`DELETE /api/session/<sid>` 与服务退出时自动清理；
-- **向后兼容**：`/api/inspect` 与 `/api/analyze` 优先读取 `{session}` 磁盘文件，仍兼容旧版 `{files: [{name, text|b64}]}` JSON 请求体；
-- **紧凑索引与内存预算**：`analyze()` 除返回前端展示 JSON 外，还构建紧凑 `int32`/CSR 全图索引 `_index` 供 `/api/search`、`/api/subgraph`、`/api/expand`、`/api/path` 毫秒级响应（150 万三元组索引约 55MB）；`RESULTS` 同时受 `MAX_RESULTS=8` 与 `MAX_INDEX_TRIPLES=10_000_000` 约束，防止连续百万级分析 OOM；
+- **流式上传与任务调度**：前端通过 XHR `POST /api/upload?session=<sid>&name=<relpath>` 直接发送原始 `File` 流（显示实时速率与取消按钮），服务端按 1MB 分块落盘至系统临时目录（支持 zip 与单文件 `.gz` 边解压边校验配额，单文件 ≤ 512MB，单会话解压总量 ≤ 1.5GB，最多 120 个文件），后台 TTL 守护线程每分钟回收空闲超 30 分钟的临时会话目录；分析优先走异步 `POST /api/analyze_async` + `GET /api/job/<jid>` 推送阶段进度，并以 `Semaphore(2)` 控制并发分析数防止多任务同时 OOM；
+- **向后兼容**：`/api/inspect` 与同步 `/api/analyze` 优先读取 `{session}` 磁盘文件，仍兼容旧版 `{files: [{name, text|b64}]}` JSON 请求体；`GET /api/export/<id>` 导出初始报告，`POST /api/export/<id>` 接受当前探索后的 `{graph}` 覆盖导出；
+- **紧凑索引与搜索加速**：`analyze()` 除返回前端展示 JSON 外，还构建紧凑 `int32`/CSR 全图索引 `_index`（时序图谱额外存储 `int64` 时间戳数组）与懒构建首字符/词首分桶搜索索引（YAGO3-10 12.3 万实体查询 ~1ms），供 `/api/search`、`/api/subgraph`（含 `t_min`/`t_max` 切片）、`/api/community_subgraph`、`/api/expand`、`/api/path`、`/api/clean` 毫秒级响应；`RESULTS` 同时受 `MAX_RESULTS=8` 与 `MAX_INDEX_TRIPLES=10_000_000` 约束；
 - 内置示例 `analyzer.example_payload("fb15k237" | "dbp15k_zh")` 直接传递 `data/` 磁盘路径流式读取，免上传跑通两条链路。
 
 ## 7. 验证方式
