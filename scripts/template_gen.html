@@ -320,6 +320,7 @@ __CHIPS__
 const B = DATA.base, S = DATA.scatter, M = DATA.metrics;
 const fmt = d3.format(",");
 const el = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tip = d3.select('#tip');
 function showTip(html, e){
   tip.html(html).style('opacity', 1);
@@ -357,9 +358,9 @@ function hideTip(){ tip.style('opacity', 0); }
     `这里没有用任何实体类型标签，纯粹由连接结构自动划分——所以同一社区往往对应一个领域或语义家族（如电影、球队、词义分支）。t-SNE 只保留局部邻域结构，簇的形状与簇间距离不宜过度解读。`;
 
   el('split-bar').innerHTML = B.splits.map(s =>
-    `<div class="seg" style="flex:${s.n};background:${s.c}" title="${s.name} ${fmt(s.n)}"></div>`).join('');
+    `<div class="seg" style="flex:${s.n};background:${s.c}" title="${esc(s.name)} ${fmt(s.n)}"></div>`).join('');
   el('split-legend').innerHTML = B.splits.map(s =>
-    `<div class="sl"><i style="background:${s.c}"></i><b>${s.name}</b><span>${fmt(s.n)}</span><em>${(100*s.n/tri).toFixed(1)}%</em></div>`).join('');
+    `<div class="sl"><i style="background:${s.c}"></i><b>${esc(s.name)}</b><span>${fmt(s.n)}</span><em>${tri ? (100*s.n/tri).toFixed(1) : '0.0'}%</em></div>`).join('');
 })();
 
 /* ================= 02 charts ================= */
@@ -390,11 +391,12 @@ function hideTip(){ tip.style('opacity', 0); }
   // ---- 度分布 CCDF ----
   (function(){
     const data = B.degree.ccdf;
+    if (!data || !data.length) return;
     const W = 580, H = 384, m = {t:16, r:22, l:50, b:44};
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const maxk = d3.max(data, d => d.k), minp = d3.min(data, d => d.p);
+    const maxk = Math.max(2, d3.max(data, d => d.k)), minp = Math.min(0.9, d3.min(data, d => d.p));
     const x = d3.scaleLog().domain([1, maxk]).range([0, iw]);
-    const y = d3.scaleLog().domain([minp * 0.65, 1]).range([ih, 0]);
+    const y = d3.scaleLog().domain([Math.max(1e-6, minp * 0.65), 1]).range([ih, 0]);
     const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('class', 'chart');
     const g = svg.append('g').attr('transform', `translate(${m.l},${m.t})`);
     [1, .1, .01, .001].filter(v => v >= minp * 0.65).forEach(v => {
@@ -434,7 +436,7 @@ function hideTip(){ tip.style('opacity', 0); }
     const g = svg.append('g').attr('transform', `translate(${W / 2},${H / 2})`);
     g.selectAll('path').data(pie(data)).join('path').attr('d', arc)
       .attr('fill', d => colors[d.data.type]).attr('stroke', '#fffdf8').attr('stroke-width', 1.6)
-      .append('title').text(d => `${d.data.type} · ${d.data.rels} 个关系（${(100 * d.data.rels / total).toFixed(0)}%）`);
+      .append('title').text(d => `${d.data.type} · ${d.data.rels} 个关系（${total ? (100 * d.data.rels / total).toFixed(0) : 0}%）`);
     g.append('text').attr('class', 'donut-num').attr('text-anchor', 'middle').attr('y', 0).text(total);
     g.append('text').attr('class', 'donut-sub').attr('text-anchor', 'middle').attr('y', 19).text('个关系');
     el('chart-card').appendChild(svg.node());
@@ -451,9 +453,10 @@ function hideTip(){ tip.style('opacity', 0); }
   // ---- 度数 Top 8 ----
   (function(){
     const data = B.top_entities.slice(0, 8);
-    const mx = data[0].deg;
+    if (!data.length) return;
+    const mx = data[0].deg || 1;
     el('ents').innerHTML = data.map(d =>
-      `<div class="ent-row" title="${d.mid}"><span class="en">${d.name}</span><span class="bar"><i style="width:${(100 * d.deg / mx).toFixed(1)}%"></i></span><span class="n">${fmt(d.deg)}</span></div>`).join('');
+      `<div class="ent-row" title="${esc(d.mid)}"><span class="en">${esc(d.name)}</span><span class="bar"><i style="width:${(100 * d.deg / mx).toFixed(1)}%"></i></span><span class="n">${fmt(d.deg)}</span></div>`).join('');
   })();
 })();
 
@@ -564,7 +567,7 @@ function hideTip(){ tip.style('opacity', 0); }
   }
 
   function nodeTip(d){
-    return `<b>${d.n}</b><small>${d.t} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def}</small>` : '');
+    return `<b>${esc(d.n)}</b><small>${esc(d.t)} · 全图度数 ${fmt(d.g)} · 子图连接 ${d.d} 条</small>` + (d.def ? `<small>${esc(d.def.length > 90 ? d.def.slice(0, 88) + '…' : d.def)}</small>` : '');
   }
 
   nodeSel
@@ -592,19 +595,19 @@ function hideTip(){ tip.style('opacity', 0); }
           当前子图：<b>${N}</b> 个实体 · <b>${E}</b> 条三元组 · <b>${comms.length}</b> 个社区。
         </div>
         <div class="d-cap">连接最多的实体</div>
-        <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${t.n}</span><span>${t.d}</span></li>`).join('')}</ul>`;
+        <ul class="d-top">${top.map(t => `<li data-i="${t.i}"><span>${esc(t.n)}</span><span>${t.d}</span></li>`).join('')}</ul>`;
       box.querySelectorAll('.d-top li').forEach(li => li.onclick = () => { const t = nodes[+li.dataset.i]; select(t); focusNode(t, false); });
       return;
     }
     const nb = links.filter(l => l.source.i === d.i || l.target.i === d.i)
       .map(l => l.source.i === d.i ? {dir: '→', rel: l.r, o: l.target} : {dir: '←', rel: l.r, o: l.source});
     box.innerHTML = `
-      <div class="d-type"><i style="background:${COL_TYPE[d.t]}"></i>${d.t}</div>
-      <div class="d-name">${d.n}</div>
+      <div class="d-type"><i style="background:${COL_TYPE[d.t] || '#94a3b8'}"></i>${esc(d.t)}</div>
+      <div class="d-name">${esc(d.n)}</div>
       <div class="d-meta">全图度数 ${fmt(d.g)} · 子图连接 ${nb.length}</div>
-      ${d.def ? `<div class="cap" style="margin:6px 0 0">${d.def}</div>` : ''}
+      ${d.def ? `<div class="cap" style="margin:6px 0 0">${esc(d.def)}</div>` : ''}
       <div class="d-cap">关系（${nb.length}）</div>
-      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${x.rel}</span><span class="who">${x.o.n}</span></li>`).join('')}</ul>`;
+      <ul class="d-list">${nb.map(x => `<li data-i="${x.o.i}"><span class="dir">${x.dir}</span><span class="rel">${esc(x.rel)}</span><span class="who">${esc(x.o.n)}</span></li>`).join('')}</ul>`;
     box.querySelectorAll('.d-list li').forEach(li => li.onclick = () => {
       const t = nodes[+li.dataset.i]; select(t); focusNode(t, true);
     });
@@ -659,7 +662,7 @@ function hideTip(){ tip.style('opacity', 0); }
   // ---- legends ----
   const tcount = d3.rollup(nodes, v => v.length, d => d.t);
   el('g-legend-type').innerHTML = G.types.filter(t => tcount.has(t.name)).map(t =>
-    `<span class="lg"><i style="background:${t.color}"></i>${t.name}<em>${tcount.get(t.name)}</em></span>`).join('');
+    `<span class="lg"><i style="background:${t.color}"></i>${esc(t.name)}<em>${tcount.get(t.name)}</em></span>`).join('');
   const ccount = d3.rollup(nodes, v => v.length, d => d.c);
   el('g-legend-comm').innerHTML = comms.map(c =>
     `<span class="lg"><i style="background:${COMM_COLS[c % COMM_COLS.length]}"></i>社区 ${c + 1}<em>${ccount.get(c)}</em></span>`).join('');
@@ -718,9 +721,10 @@ function hideTip(){ tip.style('opacity', 0); }
     .style('display', 'none').style('pointer-events', 'none');
 
   let activeC = null;
+  function ptOpacity(d){ return activeC === null ? 0.72 : (d.c === activeC ? 0.96 : 0.08); }
 
   function applyComm(){
-    pt.attr('fill-opacity', d => activeC === null ? 0.72 : (d.c === activeC ? 0.96 : 0.08));
+    pt.attr('fill-opacity', ptOpacity);
     labSel.attr('opacity', d => activeC === null ? 1 : (d.c === activeC ? 1 : 0.08));
     d3.selectAll('.slg').classed('on', function(){ return activeC !== null && +this.dataset.c === activeC; })
       .classed('dim', function(){ return activeC !== null && +this.dataset.c !== activeC; });
@@ -728,17 +732,17 @@ function hideTip(){ tip.style('opacity', 0); }
 
   pt.on('mouseenter', (ev, d) => {
     d3.select(ev.currentTarget).attr('r', 7).attr('stroke', '#1c1b19').attr('stroke-width', 1.3).attr('fill-opacity', 1);
-    showTip(`<b>${d.n}</b><small>${d.c < 0 ? '其他社区' : '社区 ' + (d.c + 1) + ' · ' + S.comms[d.c].name} · 全图度数 ${fmt(d.d)}</small>`, ev);
+    showTip(`<b>${esc(d.n)}</b><small>${d.c < 0 ? '其他社区' : '社区 ' + (d.c + 1) + ' · ' + esc(S.comms[d.c].name)} · 全图度数 ${fmt(d.d)}</small>`, ev);
   }).on('mousemove', ev => moveTip(ev))
-    .on('mouseleave', ev => {
-      d3.select(ev.currentTarget).attr('r', 3.6).attr('stroke', '#fbf9f4').attr('stroke-width', 0.6).attr('fill-opacity', 0.72);
+    .on('mouseleave', (ev, d) => {
+      d3.select(ev.currentTarget).attr('r', 3.6).attr('stroke', '#fbf9f4').attr('stroke-width', 0.6).attr('fill-opacity', ptOpacity(d));
       hideTip();
     });
 
   // legend
   const lg = el('s-legend');
   lg.innerHTML = S.comms.map(c =>
-    `<span class="slg" data-c="${c.id}"><i style="background:${COMM_COLS[c.id % COMM_COLS.length]}"></i>社区 ${c.id + 1} · ${c.name} <em>${fmt(c.size)}</em></span>`).join('')
+    `<span class="slg" data-c="${c.id}"><i style="background:${COMM_COLS[c.id % COMM_COLS.length]}"></i>社区 ${c.id + 1} · ${esc(c.name)} <em>${fmt(c.size)}</em></span>`).join('')
     + `<span class="slg" data-c="-1"><i style="background:${GRAY}"></i>其他社区 <em>${fmt(S.points.filter(p => p.c < 0).length)} 个</em></span>`;
   lg.querySelectorAll('.slg').forEach(node => {
     node.addEventListener('click', () => {
@@ -751,7 +755,7 @@ function hideTip(){ tip.style('opacity', 0); }
   // metrics
   const mm = M.metrics;
   el('metrics').innerHTML = [
-    {k: '过滤评测 MRR', v: mm.MRR.toFixed(3), c: `valid 抽样 ${fmt(mm.n / 2)} 条查询`},
+    {k: '过滤评测 MRR', v: mm.MRR.toFixed(3), c: `valid 抽样 ${fmt(mm.n / 2)} 三元组（${fmt(mm.n)} 次查询）`},
     {k: 'Hits@1', v: (100 * mm['Hits@1']).toFixed(1) + '%', c: '首位命中率'},
     {k: 'Hits@3', v: (100 * mm['Hits@3']).toFixed(1) + '%', c: '前三命中率'},
     {k: 'Hits@10', v: (100 * mm['Hits@10']).toFixed(1) + '%', c: '前十命中率'},
